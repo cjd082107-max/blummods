@@ -5,7 +5,7 @@
     "ShredABillion.exe"
   ],
   "file": "BlumMods.ShredABillion.dll",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "actions": [
     {
       "id": "jail",
@@ -162,7 +162,7 @@
       "label": "Remove bills",
       "category": "Helps",
       "icon": "🧹",
-      "desc": "Takes bills from the main pile (wherever you are) and pays you for them at your shredder rate, as if you shredded them yourself. They count toward the billion.",
+      "desc": "Takes bills from the main pile (wherever you are) and pays you for them at your shredder rate. They count toward the billion. They only give a share of the XP you would get shredding them yourself (10% unless you change it), so gifts can't max out your proficiencies.",
       "params": [
         {
           "id": "amount",
@@ -171,6 +171,15 @@
           "default": 1000,
           "min": 1,
           "max": 1000000000000,
+          "step": 1
+        },
+        {
+          "id": "xp",
+          "name": "XP kept",
+          "label": "% of XP",
+          "default": 10,
+          "min": 0,
+          "max": 100,
           "step": 1
         }
       ],

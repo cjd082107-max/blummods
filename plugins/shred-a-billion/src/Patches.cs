@@ -44,6 +44,22 @@ namespace BlumMods.ShredABillion
             static bool Prefix() => !Effects.Jailed;
         }
 
+        // XP from bills that viewers removed is cut to a share (Carter, 2026-11-29: a few remove-bills gifts maxed
+        // every proficiency). Only applies while the plugin itself is paying out removed bills.
+        [HarmonyPatch(typeof(LevelService), nameof(LevelService.AddXp))]
+        internal static class LevelAddXp
+        {
+            static void Prefix(LevelService __instance, ref double xp)
+            {
+                try
+                {
+                    Effects.Level = __instance;
+                    if (Pile.PayingOut && xp > 0) { Pile.XpSeen += xp; xp *= Pile.XpShare; Pile.XpGiven += xp; }
+                }
+                catch (Exception e) { Effects.Fail("xp hook", e); }
+            }
+        }
+
         // Each saved part of the game announces itself here when a save loads. Saves keeps the list for full resets.
         [HarmonyPatch(typeof(SaveService), nameof(SaveService.Register))]
         internal static class SaveRegister

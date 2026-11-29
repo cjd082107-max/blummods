@@ -43,6 +43,9 @@ namespace BlumMods.ShredABillion
         static void Capture(object __instance) { Instance = __instance; }
         static void CaptureDeposit(object __instance) { Deposit = __instance; }
         internal static object Deposit;
+        // Set while the plugin pays out removed bills, so the AddXp hook can cut their XP to XpShare.
+        internal static bool PayingOut;
+        internal static double XpShare = 0.1, XpSeen, XpGiven;
         static Type _depositType, _layoutType, _finaleType;
 
         internal static bool Ready => Instance != null;
@@ -126,7 +129,9 @@ namespace BlumMods.ShredABillion
                     var shredNow = AccessTools.Method(_depositType, "ShredNow");
                     var ps = shredNow.GetParameters();
                     var intake = AccessTools.PropertyGetter(_depositType, "ShredderIntake")?.Invoke(Deposit, null) ?? near;
-                    shredNow.Invoke(Deposit, new object[] { tally, intake, Enum.ToObject(ps[2].ParameterType, 0) }); // IncomeSource.Hand: paid like his own shredding
+                    PayingOut = true;
+                    try { shredNow.Invoke(Deposit, new object[] { tally, intake, Enum.ToObject(ps[2].ParameterType, 0) }); } // IncomeSource.Hand: paid like his own shredding
+                    finally { PayingOut = false; }
                     paid = true;
                 }
                 catch (Exception e) { Plugin.Say("Removed bills couldn't be paid out: " + (e.InnerException ?? e).Message); }

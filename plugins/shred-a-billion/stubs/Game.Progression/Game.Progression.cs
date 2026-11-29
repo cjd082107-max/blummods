@@ -9,6 +9,13 @@ namespace Game.Progression
         public void Register(ISaveParticipant participant) => throw null;
         public void Save() => throw null;
     }
+    public class LevelService : MonoBehaviour
+    {
+        public LevelService(IntPtr pointer) : base(pointer) { }
+        public int Level => throw null;
+        public double Xp => throw null;
+        public void AddXp(double xp) => throw null;
+    }
     public class EconomyService : MonoBehaviour
     {
         public EconomyService(IntPtr pointer) : base(pointer) { }

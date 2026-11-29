@@ -12,6 +12,7 @@ namespace BlumMods.ShredABillion
     internal static class Effects
     {
         internal static EconomyService Economy;
+        internal static LevelService Level; // caught by the AddXp hook
         internal static bool OwnAdd;
         internal static double Multiplier = 1;
         static double _multiplierUntil;
@@ -127,7 +128,11 @@ namespace BlumMods.ShredABillion
                 {
                     var n = (long)Clamp(c.Num("amount", 1000), 1, 1e12);
                     if (!Pile.Ready) { Plugin.Say("The bill pile isn't loaded yet. Start a run first."); break; }
+                    // Carter (2026-11-29): removed bills pay full money but only a share of the XP (default 10%).
+                    Pile.XpShare = Clamp(c.Num("xp", 10), 0, 100) / 100.0;
+                    Pile.XpSeen = 0; Pile.XpGiven = 0;
                     var gone = Pile.Remove(player.Position, n, true, out var paid);
+                    Plugin.L.LogInfo("Remove bills XP: the shredder offered " + Pile.XpSeen.ToString("N0") + ", gave " + Pile.XpGiven.ToString("N0") + " (" + (Pile.XpShare * 100).ToString("0.#") + "%)");
                     Plugin.Say("Removed " + gone.ToString("N0") + " bills from the pile" + who + (paid ? ", paid out at your shredder rate" : "") + " · " + Pile.Remaining.ToString("N0") + " left");
                     break;
                 }
