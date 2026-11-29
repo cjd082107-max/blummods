@@ -3,6 +3,12 @@ using Game.Core;
 using UnityEngine;
 namespace Game.Progression
 {
+    public class SaveService : MonoBehaviour
+    {
+        public SaveService(IntPtr pointer) : base(pointer) { }
+        public void Register(ISaveParticipant participant) => throw null;
+        public void Save() => throw null;
+    }
     public class EconomyService : MonoBehaviour
     {
         public EconomyService(IntPtr pointer) : base(pointer) { }

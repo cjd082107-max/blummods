@@ -29,7 +29,7 @@ namespace BlumMods.ShredABillion
         static Vector3 _cell;
         static Quaternion _preRot;
         static readonly List<GameObject> Cage = new List<GameObject>();
-        static Material _barMat, _trimMat;
+        static readonly List<Material> CageMats = new List<Material>();
         static bool _multiplierWasActive;
         static int _failures;
 
@@ -74,6 +74,17 @@ namespace BlumMods.ShredABillion
                 case "unjail":
                     if (_jailed) EndJail("Freed from jail" + who);
                     break;
+                case "reduce_jail":
+                {
+                    var seconds = Clamp(c.Num("seconds", 5), 1, 600);
+                    if (!_jailed) { Plugin.Say("Jail time gift" + who + ": he isn't in jail right now"); break; }
+                    _jailUntil -= seconds;
+                    var left = _jailUntil - Now;
+                    if (left <= 0) { EndJail("Jail time paid off" + who); break; }
+                    _jailLeftSent = -1; // redraw the timer now
+                    Plugin.Say("Jail shortened by " + seconds + "s" + who + " · " + Math.Ceiling(left) + "s left");
+                    break;
+                }
                 case "add_money":
                 {
                     var amount = Clamp(c.Num("amount", 1000), 0, 1e15);
@@ -145,10 +156,22 @@ namespace BlumMods.ShredABillion
                 case "reset_with_backup":
                 case "save_reset":
                 {
-                    var backup = Pile.BackupSave();
-                    if (Economy != null) Economy.ResetToNew();
-                    if (Pile.Ready) Pile.ResetToNew();
+                    // Everything goes, as if a new save was started from zero: money, tools, upgrades, skills, levels,
+                    // the pile (Carter, 2026-11-28: the old version only gave the money back).
+                    string backup = null;
+                    try { backup = Pile.BackupSave(); } catch (Exception e) { Plugin.L.LogWarning("Save backup failed: " + e.Message); }
+                    if (_jailed) EndJail("Jail ended by the reset");
+                    _multiplierUntil = 0;
+                    var wiped = Saves.ResetEverything();
+                    if (wiped == null)
+                    {
+                        // The game's save parts were never seen (should not happen): fall back to money and the pile.
+                        if (Economy != null) Economy.ResetToNew();
+                        if (Pile.Ready) Pile.ResetToNew();
+                        wiped = "money and the pile only (the rest of the save was not found, tell Claude)";
+                    }
                     Plugin.Say((c.Name == "insta_reset" ? "INSTA RESET" : "SAVE RESET") + who + ": back to a brand-new game" + (backup != null ? ". The old save is backed up in BlumMods backups." : "."));
+                    Plugin.L.LogInfo("Reset wiped: " + wiped);
                     break;
                 }
                 default:
@@ -167,6 +190,13 @@ namespace BlumMods.ShredABillion
             if (Now >= _jailUntil) { EndJail("Jail time is over"); return; }
             var left = (int)Math.Ceiling(_jailUntil - Now);
             if (left != _jailLeftSent) { _jailLeftSent = left; SendJailTime(left); }
+            // A new save or scene change destroys the cell. Put it back up around him so the jail still holds.
+            if (Cage.Count > 0 && Cage[0].m_CachedPtr == IntPtr.Zero)
+            {
+                Cage.Clear(); CageMats.Clear();
+                _cell = player.Position; _preRot = player.Root.rotation;
+                try { BuildCell(_cell); } catch (Exception e) { Fail("rebuilding the cell", e); }
+            }
             // Walls are solid, so he is never moved while inside. This only catches being thrown clear of the cell.
             var p = player.Position;
             float dx = p.x - _cell.x, dz = p.z - _cell.z, dy = p.y - _cell.y;
@@ -191,8 +221,10 @@ namespace BlumMods.ShredABillion
 
         static void ClearCage()
         {
-            foreach (var g in Cage) { try { if (g != null) UnityEngine.Object.Destroy(g); } catch { } }
+            foreach (var g in Cage) { try { if (g != null && g.m_CachedPtr != IntPtr.Zero) UnityEngine.Object.Destroy(g); } catch { } }
             Cage.Clear();
+            foreach (var m in CageMats) { try { if (m != null && m.m_CachedPtr != IntPtr.Zero) UnityEngine.Object.Destroy(m); } catch { } }
+            CageMats.Clear();
         }
 
         // Cartoony, bubbly cell to suit the game: chunky rounded candy-colored bars with bubble caps,
@@ -200,7 +232,17 @@ namespace BlumMods.ShredABillion
         static void BuildCell(Vector3 top)
         {
             const int bars = 22; const float radius = 2.3f, barHalf = 1.7f;
-            EnsureMaterials();
+            // Colors are made new for every cell. Kept ones were destroyed by the game when a new save loaded,
+            // which is what turned the cell pink (Carter, 2026-11-28).
+            Material _barMat = null, _trimMat = null;
+            try
+            {
+                _barMat = Candy(C(0.62f, 0.64f, 0.68f));   // light steel grey
+                _trimMat = Candy(C(0.30f, 0.31f, 0.35f));  // dark slate grey
+            }
+            catch (Exception e) { Fail("cell colors", e); }
+            if (_barMat != null) CageMats.Add(_barMat);
+            if (_trimMat != null) CageMats.Add(_trimMat);
             Piece(PrimitiveType.Cube, V(top.x, top.y - 0.2f, top.z), V(5.4f, 0.4f, 5.4f), _trimMat);                 // floor
             Piece(PrimitiveType.Cube, V(top.x, top.y + barHalf * 2 + 0.25f, top.z), V(5.4f, 0.3f, 5.4f), _trimMat);  // roof
             for (var i = 0; i < bars; i++)
@@ -226,18 +268,7 @@ namespace BlumMods.ShredABillion
             catch (Exception e) { Fail("cell colors", e); }
         }
 
-        // Glossy candy colors using a shader the game already ships, so the cell is lit like everything else.
-        static void EnsureMaterials()
-        {
-            if (_barMat != null && _trimMat != null) return;
-            try
-            {
-                _barMat = Candy(C(0.62f, 0.64f, 0.68f));   // light steel grey
-                _trimMat = Candy(C(0.30f, 0.31f, 0.35f));  // dark slate grey
-            }
-            catch (Exception e) { _barMat = null; _trimMat = null; Fail("cell colors", e); }
-        }
-
+        // Colors use a shader the game already ships, so the cell is lit like everything else.
         static Material Candy(Color color)
         {
             Material m = null;

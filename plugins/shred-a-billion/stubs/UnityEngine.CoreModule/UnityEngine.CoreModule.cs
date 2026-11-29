@@ -34,6 +34,7 @@ namespace UnityEngine
     {
         public Object(IntPtr pointer) : base(pointer) { }
         public string name { get => throw null; set => throw null; }
+        public IntPtr m_CachedPtr => throw null; // zero once Unity has destroyed the object
         public static void Destroy(Object obj) => throw null;
         public static void DontDestroyOnLoad(Object target) => throw null;
     }

@@ -35,6 +35,7 @@ namespace BlumMods.MegastoreTidyUp
                 {
                     case "jail": Jail(who, Clamp(c.Num("seconds", 15), 1, 600)); break;
                     case "unjail": Unjail(who); break;
+                    case "reduce_jail": ReduceJail(who, Clamp(c.Num("seconds", 5), 1, 600)); break;
                     case "speed_boost": SpeedBoost(who, Clamp(c.Num("multiplier", 2), 1.1, 5), Clamp(c.Num("seconds", 20), 1, 600)); break;
                     case "slow_walk": _slowUntil = Extend(_slowUntil, Clamp(c.Num("seconds", 15), 1, 600)); ApplySpeed(); Plugin.Say(who + " slowed the streamer to a crawl for " + Left(_slowUntil)); break;
                     case "super_jump": _jumpUntil = Extend(_jumpUntil, Clamp(c.Num("seconds", 20), 1, 600)); ApplyJump(); Plugin.Say(who + " gave the streamer super jump for " + Left(_jumpUntil)); break;
@@ -124,6 +125,15 @@ namespace BlumMods.MegastoreTidyUp
         // Seconds left to the app, which draws the timer box (JailBox). 0 = he is out.
         static void SendJailTime(int left) =>
             Bridge.Send("{\"type\":\"jail\",\"left\":" + left + ",\"total\":" + Mathf.CeilToInt(_jailTotal) + "}");
+
+        static void ReduceJail(string who, double seconds)
+        {
+            if (_cell == null) { Plugin.Say(who + " sent time off jail, but the streamer isn't in jail."); return; }
+            _jailUntil -= (float)seconds;
+            if (_jailUntil - Time.time <= 0f) { EndJail(who + " paid off the rest of the jail time."); return; }
+            _jailLeftSent = -1; // redraw the timer now
+            Plugin.Say(who + " took " + (int)seconds + "s off the jail time. " + Left(_jailUntil) + " left.");
+        }
 
         static void Unjail(string who)
         {

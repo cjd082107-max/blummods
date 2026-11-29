@@ -9,6 +9,7 @@ const { RuleEngine, fillTemplate } = require('./rules');
 const { KeySender, KEY_CHOICES } = require('./keys');
 const { Updater } = require('./updater');
 const { toTikFinity } = require('./feed');
+const { Dispatcher } = require('./dispatch');
 const modloader = require('./modloader');
 const autoadd = require('./autoadd');
 const { ResetTimer } = require('./resettimer');
@@ -126,7 +127,32 @@ function giftsAreStale() {
 // ---------- window ----------
 let win;
 const send = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); };
-const log = (msg, level = 'info') => send('log', { msg, level, t: Date.now() });
+const log = (msg, level = 'info') => { send('log', { msg, level, t: Date.now() }); diag(`${level === 'info' ? 'note' : level.toUpperCase()} ${msg}`); };
+
+// ---------- event log: every gift that arrived and what it set off, so "it didn't register" can be traced ----------
+// Written to BlumMods-events.log in the active game's BepInEx folder when it has one (next to the mod's own log),
+// otherwise in the app's data folder. Kept under about 4 MB; the previous one is kept as .old.
+let diagBuf = [];
+function diag(line) { if (diagBuf.length < 20000) diagBuf.push(`${new Date().toISOString().replace('T', ' ').slice(0, 23)} ${line}`); }
+function diagFile() {
+  try {
+    const g = data.games.find((x) => x.id === data.activeGameId);
+    const dir = g && path.join(path.dirname(g.exe), 'BepInEx');
+    if (dir && fs.existsSync(dir)) return path.join(dir, 'BlumMods-events.log');
+  } catch { /* fall through */ }
+  return path.join(app.getPath('userData'), 'BlumMods-events.log');
+}
+function diagFlush() {
+  if (!diagBuf.length) return;
+  const text = diagBuf.join('\n') + '\n'; diagBuf = [];
+  try {
+    const file = diagFile();
+    try { if (fs.statSync(file).size > 4 * 1024 * 1024) fs.renameSync(file, file + '.old'); } catch { /* no file yet */ }
+    fs.appendFile(file, text, () => {});
+  } catch { /* the log is a convenience, never a reason to fail */ }
+}
+setInterval(diagFlush, 2000);
+const who = (ev) => ev.user?.uniqueId || ev.user?.nickname || '?';
 
 function createWindow() {
   win = new BrowserWindow({
@@ -227,8 +253,6 @@ let keys;
 const engine = new RuleEngine();
 const giftStreaks = new tte.GiftStreaks();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const queue = [];
-let running = false;
 const stats = { gifts: 0, diamonds: 0, follows: 0, likes: 0, shares: 0, fired: 0 };
 
 async function runAction(a, ev) {
@@ -278,24 +302,15 @@ async function runAction(a, ev) {
       break;
   }
 }
-async function pump() {
-  if (running) return;
-  running = true;
-  while (queue.length) {
-    const job = queue.shift();
-    send('queue', queue.length);
-    try { for (const a of job.actions) await runAction(a, job.ev); }
-    catch (e) { log(`Action failed (${job.name}): ${e.message}`, 'bad'); }
-    if (job.gap && queue.length) await sleep(job.gap);
-  }
-  running = false;
-  send('queue', 0);
-}
-function enqueue(name, actions, ev, gap = 0) {
-  if (queue.length > 400) { log('Action queue is full — skipping', 'warn'); return; }
-  queue.push({ name, actions, ev, gap });
-  send('queue', queue.length);
-  pump();
+// Key-press jobs go one at a time; everything else starts at once (see dispatch.js).
+const dispatcher = new Dispatcher({
+  run: async (job) => { for (const a of job.actions) await runAction(a, job.ev); },
+  onCount: (n) => send('queue', n),
+  onDrop: (job, why) => { log(`"${job.name}" was skipped: ${why}`, 'warn'); },
+});
+// step: which gift of a combo this is (0 = first). Combo steps are spaced out by the combo gap.
+function enqueue(name, actions, ev, gap = 0, step = 0) {
+  dispatcher.add({ name, actions, ev }, { gap, delay: step * gap });
 }
 // ---------- drop-down popups: "-$25,000 CASH" with the viewer's name, drawn here and shown at the top of the game ----------
 const popupNumber = (n) => { const v = Number(n) || 0; return Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 }) + 'M' : v.toLocaleString('en-US', { maximumFractionDigits: 2 }); };
@@ -396,8 +411,10 @@ function handleEvent(ev) {
     stats.fired += f.times;
     // Gifts that fire once per gift are spaced out a little, so 10 Roses are 10 things happening, not one blur.
     const gap = f.ev.type === 'gift' && f.rule.repeatPerGift ? num(data.settings.comboGapMs, 250, 0, 2000) : 0;
-    for (let i = 0; i < f.times; i++) enqueue(f.rule.name, f.rule.actions || [], f.ev, gap);
+    for (let i = 0; i < f.times; i++) enqueue(f.rule.name, f.rule.actions || [], f.ev, gap, i);
   }
+  if (ev.type === 'gift') diag(`GIFT ${who(ev)} ${ev.gift.name} x${ev.gift.count} (${ev.gift.diamonds} coins each) -> ${fired.length ? fired.map((f) => `${f.rule.name} x${f.times}`).join(', ') : 'NO TRIGGER MATCHED'}`);
+  else if (fired.length || ev.type === 'follow' || ev.type === 'share') diag(`${ev.type.toUpperCase()} ${who(ev)} -> ${fired.length ? fired.map((f) => `${f.rule.name} x${f.times}`).join(', ') : 'no trigger'}`);
   send('event', { ev, fired: fired.map((f) => ({ name: f.rule.name, times: f.times })) });
   send('stats', stats);
 }
@@ -430,7 +447,12 @@ async function connectTikTok() {
   tt = c;
 
   // tiktok-events.js reads both the library's current and older field names.
-  c.on(WebcastEvent.GIFT, (d) => { const ev = giftStreaks.event(d, giftCatalog); if (ev) handleEvent(ev); });
+  c.on(WebcastEvent.GIFT, (d) => {
+    const ev = giftStreaks.event(d, giftCatalog);
+    // the raw message as TikTok sent it, so a missing gift can be told apart from a gift that never arrived
+    diag(`tiktok gift-msg ${d.user?.uniqueId || d.user?.displayId || '?'} gift=${d.gift?.name || d.giftDetails?.giftName || d.giftId || d.gift?.id} count=${d.repeatCount ?? d.comboCount ?? 1} end=${Number(d.repeatEnd) || 0} group=${d.groupId || '-'} -> ${ev ? `+${ev.gift.count}` : 'nothing new'}`);
+    if (ev) handleEvent(ev);
+  });
   c.on(WebcastEvent.FOLLOW, (d) => handleEvent(tte.simpleEvent('follow', d)));
   c.on(WebcastEvent.SHARE, (d) => handleEvent(tte.simpleEvent('share', d)));
   c.on(WebcastEvent.LIKE, (d) => handleEvent(tte.likeEvent(d)));
@@ -694,7 +716,7 @@ function wireIpc() {
   ipcMain.handle('test-actions', (_e, { name, actions } = {}) => enqueue(str(name, 120) || 'Test', (Array.isArray(actions) ? actions : []).slice(0, 20).map(cleanAction).filter(Boolean), {
     type: 'gift', user: { uniqueId: 'test_viewer', nickname: 'Test Viewer' }, gift: { name: 'Rose', diamonds: 1, count: 1 }, comment: '', likeCount: 1,
   }));
-  ipcMain.handle('clear-queue', () => { queue.length = 0; send('queue', 0); });
+  ipcMain.handle('clear-queue', () => dispatcher.clear());
   ipcMain.handle('reset-session', () => { engine.reset(); Object.keys(stats).forEach((k) => (stats[k] = 0)); send('stats', stats); });
   ipcMain.handle('pick-exe', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Pick the game .exe', properties: ['openFile'], filters: [{ name: 'Games', extensions: ['exe', 'lnk', 'url'] }, { name: 'All files', extensions: ['*'] }] });
@@ -787,4 +809,5 @@ app.whenReady().then(() => {
   setTimeout(refreshPlugins, 3000);
   if (!giftCatalog.length || giftsAreStale()) setTimeout(() => fetchGiftsDirect().then((n) => log(`Loaded ${n} gifts from TikTok`)).catch(() => {}), 2500);
 });
-app.on('window-all-closed', () => { keys?.stop(); app.quit(); });
+app.on('window-all-closed', () => {
+  diagFlush(); keys?.stop(); app.quit(); });

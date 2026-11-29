@@ -43,7 +43,7 @@ namespace BlumMods.ShredABillion
         static void Capture(object __instance) { Instance = __instance; }
         static void CaptureDeposit(object __instance) { Deposit = __instance; }
         internal static object Deposit;
-        static Type _depositType;
+        static Type _depositType, _layoutType, _finaleType;
 
         internal static bool Ready => Instance != null;
         internal static long Remaining => Ready ? Convert.ToInt64(AccessTools.PropertyGetter(_type, "BillsRemaining").Invoke(Instance, null)) : -1;
@@ -68,8 +68,8 @@ namespace BlumMods.ShredABillion
             var where = "around the streamer (vault centre not found)";
             try
             {
-                try { Assembly.Load("Game.Core"); } catch { }
-                var layout = AccessTools.TypeByName("Game.Core.VaultLayout");
+                if (_layoutType == null) { try { Assembly.Load("Game.Core"); } catch { } _layoutType = AccessTools.TypeByName("Game.Core.VaultLayout"); }
+                var layout = _layoutType;
                 var c = (UnityEngine.Vector2)AccessTools.PropertyGetter(layout, "Center").Invoke(null, null);
                 var half = Convert.ToSingle(AccessTools.PropertyGetter(layout, "HalfSize").Invoke(null, null));
                 cx = c.x; cz = c.y;
@@ -150,8 +150,8 @@ namespace BlumMods.ShredABillion
         {
             try
             {
-                try { Assembly.Load("Game.Finale"); } catch { }
-                var t = AccessTools.TypeByName("Game.Finale.FinaleDirector");
+                if (_finaleType == null) { try { Assembly.Load("Game.Finale"); } catch { } _finaleType = AccessTools.TypeByName("Game.Finale.FinaleDirector"); }
+                var t = _finaleType;
                 if (t == null) return "FinaleDirector not found";
                 var inst = AccessTools.PropertyGetter(t, "Instance")?.Invoke(null, null);
                 if (inst == null) return "no ending in this scene";

@@ -5,7 +5,7 @@
     "ShredABillion.exe"
   ],
   "file": "BlumMods.ShredABillion.dll",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "actions": [
     {
       "id": "jail",
@@ -37,6 +37,27 @@
       "desc": "Lets the streamer out of jail early. The cage disappears and they carry on where they are.",
       "popup": {
         "text": "FREED!",
+        "tone": "good"
+      }
+    },
+    {
+      "id": "reduce_jail",
+      "label": "Take time off jail",
+      "params": [
+        {
+          "id": "seconds",
+          "label": "seconds",
+          "default": 5,
+          "min": 1,
+          "max": 600,
+          "name": "Time off"
+        }
+      ],
+      "category": "Helps",
+      "icon": "⏳",
+      "desc": "Takes this many seconds off the streamer's jail time. If that uses up what is left, they are freed. Does nothing if they aren't in jail.",
+      "popup": {
+        "text": "-{seconds}s JAIL",
         "tone": "good"
       }
     },
@@ -197,7 +218,7 @@
       "label": "Insta reset",
       "category": "Hurts",
       "icon": "🔁",
-      "desc": "Instantly wipes the progress back to a brand-new game: money and the pile. The old save is backed up first, just in case.",
+      "desc": "Instantly wipes everything back to a brand-new game, as if a new save was started from zero: money, tools, upgrades, skills, levels and the pile. The old save is backed up first, just in case.",
       "params": []
     },
     {

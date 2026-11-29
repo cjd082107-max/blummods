@@ -5,7 +5,7 @@
     "Megastore Tidy Up Together.exe"
   ],
   "file": "BlumMods.MegastoreTidyUp.dll",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "actions": [
     {
       "id": "jail",
@@ -38,6 +38,27 @@
       "params": [],
       "popup": {
         "text": "FREED!",
+        "tone": "good"
+      }
+    },
+    {
+      "id": "reduce_jail",
+      "label": "Take time off jail",
+      "params": [
+        {
+          "id": "seconds",
+          "label": "seconds",
+          "default": 5,
+          "min": 1,
+          "max": 600,
+          "name": "Time off"
+        }
+      ],
+      "category": "Helps",
+      "icon": "⏳",
+      "desc": "Takes this many seconds off the streamer's jail time. If that uses up what is left, they are freed. Does nothing if they aren't in jail.",
+      "popup": {
+        "text": "-{seconds}s JAIL",
         "tone": "good"
       }
     },

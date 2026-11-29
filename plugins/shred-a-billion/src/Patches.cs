@@ -44,6 +44,17 @@ namespace BlumMods.ShredABillion
             static bool Prefix() => !Effects.Jailed;
         }
 
+        // Each saved part of the game announces itself here when a save loads. Saves keeps the list for full resets.
+        [HarmonyPatch(typeof(SaveService), nameof(SaveService.Register))]
+        internal static class SaveRegister
+        {
+            static void Postfix(SaveService __instance, ISaveParticipant participant)
+            {
+                try { Saves.Registered(__instance, participant); }
+                catch (Exception e) { Effects.Fail("save hook", e); }
+            }
+        }
+
         [HarmonyPatch(typeof(EconomyService), nameof(EconomyService.Awake))]
         internal static class EconomyAwake
         {
