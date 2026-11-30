@@ -130,9 +130,10 @@ namespace BlumMods.ShredABillion
                     if (!Pile.Ready) { Plugin.Say("The bill pile isn't loaded yet. Start a run first."); break; }
                     // Carter (2026-11-29): removed bills pay full money but only a share of the XP (default 10%).
                     Pile.XpShare = Clamp(c.Num("xp", 10), 0, 100) / 100.0;
-                    Pile.XpSeen = 0; Pile.XpGiven = 0;
+                    Pile.XpSeen = 0; Pile.XpGiven = 0; Pile.XpNote = null;
                     var gone = Pile.Remove(player.Position, n, true, out var paid);
-                    Plugin.L.LogInfo("Remove bills XP: the shredder offered " + Pile.XpSeen.ToString("N0") + ", gave " + Pile.XpGiven.ToString("N0") + " (" + (Pile.XpShare * 100).ToString("0.#") + "%)");
+                    if (Pile.XpSeen > 0) Plugin.L.LogInfo("Remove bills XP (AddXp hook): offered " + Pile.XpSeen.ToString("N0") + ", gave " + Pile.XpGiven.ToString("N0"));
+                    if (Pile.XpNote != null) Plugin.L.LogInfo(Pile.XpNote);
                     Plugin.Say("Removed " + gone.ToString("N0") + " bills from the pile" + who + (paid ? ", paid out at your shredder rate" : "") + " · " + Pile.Remaining.ToString("N0") + " left");
                     break;
                 }

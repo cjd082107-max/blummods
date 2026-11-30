@@ -46,6 +46,7 @@ namespace BlumMods.ShredABillion
         // Set while the plugin pays out removed bills, so the AddXp hook can cut their XP to XpShare.
         internal static bool PayingOut;
         internal static double XpShare = 0.1, XpSeen, XpGiven;
+        internal static string XpNote;
         static Type _depositType, _layoutType, _finaleType;
 
         internal static bool Ready => Instance != null;
@@ -129,9 +130,11 @@ namespace BlumMods.ShredABillion
                     var shredNow = AccessTools.Method(_depositType, "ShredNow");
                     var ps = shredNow.GetParameters();
                     var intake = AccessTools.PropertyGetter(_depositType, "ShredderIntake")?.Invoke(Deposit, null) ?? near;
+                    var cut = XpShare < 0.9999 ? XpCut.Before() : null;
                     PayingOut = true;
                     try { shredNow.Invoke(Deposit, new object[] { tally, intake, Enum.ToObject(ps[2].ParameterType, 0) }); } // IncomeSource.Hand: paid like his own shredding
                     finally { PayingOut = false; }
+                    XpNote = cut != null ? cut.After(XpShare) : null;
                     paid = true;
                 }
                 catch (Exception e) { Plugin.Say("Removed bills couldn't be paid out: " + (e.InnerException ?? e).Message); }

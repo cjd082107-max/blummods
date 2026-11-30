@@ -78,6 +78,13 @@ namespace BlumMods.ShredABillion
         static IntPtr Ptr(object o) => o is Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase b ? b.Pointer : IntPtr.Zero;
 
         // All live objects of a game class (inactive ones too), each wrapped as that class.
+        // The first live object of a game class ("Namespace.Type, Assembly"), or null.
+        internal static object First(string typeName)
+        {
+            var t = Find(typeName);
+            return t == null ? null : Live(t).FirstOrDefault();
+        }
+
         static List<object> Live(Type t)
         {
             if (_find == null)
