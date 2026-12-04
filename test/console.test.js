@@ -6,7 +6,7 @@ const modloader = require('../src/modloader');
 const fo4 = require('../plugins/fallout-4/plugin.json');
 
 function rig() {
-  let t = 0; const timers = []; const runs = [];
+  let t = 0; const timers = []; const runs = []; const shown = [];
   const io = {
     write: async (lines) => { runs.push(lines.slice()); },
     keys: async () => { await new Promise((r) => setImmediate(r)); },
@@ -14,9 +14,10 @@ function rig() {
     setTimer: (fn, ms) => { const h = { fn, at: t + ms, live: true }; timers.push(h); return h; },
     clearTimer: (h) => { if (h) h.live = false; },
     log: () => {},
+    timer: (key, label, seconds) => shown.push([key, label, seconds]),
   };
   const advance = (ms) => { t += ms; for (const h of timers) if (h.live && h.at <= t) { h.live = false; h.fn(); } };
-  return { io, runs, advance };
+  return { io, runs, advance, shown };
 }
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const act = (id) => fo4.actions.find((a) => a.id === id);
@@ -33,7 +34,7 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   let r = rig(); let c = new ConsoleRunner(r.io);
   c.run(act('spawn_deathclaw_mythic'), { count: 2 });
   await settle();
-  assert.deepStrictEqual(r.runs, [['player.placeatme 001423AD 2']]);
+  assert.deepStrictEqual(r.runs, [['player.placeatme 001423AD 2 300 0']]);
 
   // gifts arriving while the console is busy go in one run together
   r = rig(); c = new ConsoleRunner(r.io);
@@ -47,7 +48,7 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   c.run(act('random_big_gun'), {});
   await settle();
   const all = r.runs.flat();
-  assert.ok(all.includes('player.placeatme 001423AD 1'), 'random deathclaw uses the last pick with random 0.99');
+  assert.ok(all.includes('player.placeatme 001423AD 1 300 0'), 'random deathclaw uses the last pick with random 0.99');
   assert.ok(all.includes('player.additem 00188A78 1') && all.includes('player.additem 000CABA3 10'), 'big gun comes with its ammo');
 
   // invincible: on once, more gifts add time, off once at the end
@@ -61,6 +62,8 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   r.advance(1000); await settle();
   assert.deepStrictEqual(r.runs, [['tgm'], ['tgm']], 'off at 20 s');
   assert.strictEqual(c.timed.size, 0);
+  // the game is told to show, extend and remove the countdown
+  assert.deepStrictEqual(r.shown, [['god', 'INVINCIBILITY', 10], ['god', 'INVINCIBILITY', 15], ['god', 'INVINCIBILITY', 0]]);
 
   // freeze turns speed back to 100
   r = rig(); c = new ConsoleRunner(r.io);
@@ -72,10 +75,13 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   r = rig(); c = new ConsoleRunner(r.io);
   for (const a of fo4.actions) { if (!a.timed) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
 
-  // a console game needs no mod loader
+  // Fallout 4 runs through its F4SE mod
   const game = { exe: path.join('E:', 'SteamLibrary', 'steamapps', 'common', 'Fallout 4', 'Fallout4.exe'), engine: 'Other' };
+  // an F4SE game without F4SE installed asks for it
   const st = modloader.status(game, { games: [fo4] });
-  assert.deepStrictEqual(st, { kind: 'console', state: 'ready', plugin: '1.0.0', pluginLatest: '1.0.0', hasActions: true });
+  assert.strictEqual(st.kind, 'f4se'); assert.strictEqual(st.state, 'none'); assert.strictEqual(st.f4se, false); assert.strictEqual(st.pluginLatest, fo4.version);
+  assert.strictEqual(fo4.actions.find((a) => a.id === 'random_gun').label, 'Give random gun');
+  assert.strictEqual(fo4.actions.find((a) => a.id === 'random_big_gun').label, 'Give random modded gun');
 
   console.log('console tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

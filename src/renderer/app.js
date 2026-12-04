@@ -177,6 +177,11 @@ blum.on('games-added', ({ games, autoAdded }) => {
 async function refreshMods() { try { MODS = await blum.modStatus(); } catch { /* keep the last known */ } }
 function modRowHTML(g) {
   const m = MODS[g.id];
+  if (m && m.kind === 'f4se') {
+    if (!m.f4se) return '<span class="mod-note warn">Needs F4SE: download it from nexusmods.com (Fallout 4 Script Extender) and put it in the game folder</span>';
+    if (!m.addressLib) return '<span class="mod-note warn">Needs the Address Library for F4SE Plugins (nexusmods.com) in Data\\F4SE\\Plugins</span>';
+    return `<span class="mod-note ok">Mods ready (F4SE) · plugin ${m.plugin ? 'v' + esc(m.plugin) : 'installing…'}</span>`;
+  }
   if (m && m.kind === 'console') return '<span class="mod-note ok">Console game · no mod needed (keep the game focused)</span>';
   if (!m || m.state === 'unsupported') return '<span class="mod-note">Keys and game feed only</span>';
   if (m.state === 'none') return '<button class="btn small" data-a="modsetup">🧩 Set up mods</button>';

@@ -8,12 +8,48 @@ on:
 permissions:
   contents: write
 jobs:
+  # Native F4SE plugins (Fallout 4) need Windows + MSVC. CommonLibF4 is pinned to a known commit.
+  f4se:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: Get CommonLibF4
+        shell: bash
+        run: |
+          git clone https://github.com/libxse/commonlibf4 plugins/fallout-4/f4se/lib/commonlibf4
+          git -C plugins/fallout-4/f4se/lib/commonlibf4 checkout 5bf0ee911e9a4218638617271940cc4103a52e97
+          git -C plugins/fallout-4/f4se/lib/commonlibf4 submodule update --init --recursive
+      - name: Build
+        working-directory: plugins/fallout-4/f4se
+        run: |
+          xmake f -m releasedbg -y
+          xmake -y
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          find plugins/fallout-4/f4se/build -name 'BlumMods.Fallout4.dll' -exec cp {} out/ \;
+          ls -la out
+          test -f out/BlumMods.Fallout4.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f4se
+          path: out/BlumMods.Fallout4.dll
+
   build:
+    needs: f4se
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: f4se
+          path: plugins/fallout-4/bin
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x

@@ -8,7 +8,9 @@
 // Optional:
 //   "pick": ["001423A7", "001423A8"]     -> {pick} is one of these at random
 //   "choices": [["line", "line"], ["line"]] -> one of these groups of lines, at random, runs after "commands"
-//   "timed": { "param": "seconds", "key": "god", "on": ["tgm"], "off": ["tgm"] }
+//   "timed": { "param": "seconds", "key": "god", "label": "INVINCIBILITY", "on": ["tgm"], "off": ["tgm"] }
+//       io.timer(key, label, seconds) is told when it starts, gets more time, and ends (seconds 0), so the game
+//       can show a countdown (Carter, 2026-12-04: every timed event gets an on-screen timer).
 //       on runs once when the effect starts, off when the time is up; more gifts add more time.
 
 const SAFE_LINE = /^[\w .:{}+-]{1,160}$/;
@@ -58,13 +60,16 @@ class ConsoleRunner {
       cur.until += ms;
       this.io.clearTimer(cur.timer);
       cur.timer = this.io.setTimer(() => this.endTimed(key), cur.until - now);
+      this.tellTimer(key, cur.label, (cur.until - now) / 1000);
       return `+${Math.round(ms / 1000)}s (${Math.round((cur.until - now) / 1000)}s left)`;
     }
     const off = fill(t.off, v, pick);
-    const entry = { until: now + ms, off, timer: null };
+    const label = String(t.label || act.label || key).toUpperCase();
+    const entry = { until: now + ms, off, timer: null, label };
     entry.timer = this.io.setTimer(() => this.endTimed(key), ms);
     this.timed.set(key, entry);
     this.queue(fill(t.on, v, pick));
+    this.tellTimer(key, label, ms / 1000);
     return `on for ${Math.round(ms / 1000)}s`;
   }
 
@@ -73,7 +78,10 @@ class ConsoleRunner {
     if (!e) return;
     this.timed.delete(key);
     this.queue(e.off);
+    this.tellTimer(key, e.label, 0);
   }
+
+  tellTimer(key, label, seconds) { try { if (this.io.timer) this.io.timer(key, label, Math.max(0, Math.round(seconds))); } catch { /* the display is optional */ } }
 
   // Ends every timed effect now (the game was closed or another game was picked).
   clearTimed() { for (const [, e] of this.timed) this.io.clearTimer(e.timer); this.timed.clear(); }
@@ -91,7 +99,7 @@ class ConsoleRunner {
     try {
       while (this.pending.length) {
         const lines = this.pending.splice(0, 200);
-        try { await this.io.write(lines); await this.io.keys(lines); }
+        try { await this.io.write(lines); if (this.io.keys) await this.io.keys(lines); }
         catch (e) { this.io.log(`Console run failed: ${e.message}`, 'warn'); }
       }
     } finally { this.busy = false; }

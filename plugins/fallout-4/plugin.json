@@ -1,22 +1,18 @@
 {
   "id": "fallout-4",
   "name": "Fallout 4",
-  "type": "console",
+  "type": "f4se",
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "1.0.0",
-  "console": {
-    "bat": "blum",
-    "key": "`"
-  },
+  "version": "2.0.0",
   "actions": [
     {
       "id": "spawn_deathclaw_alpha",
       "label": "Spawn Alpha Deathclaw",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Alpha Deathclaw. Spawns right next to the streamer.",
+      "desc": "A Alpha Deathclaw. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -29,7 +25,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423A7 {count}"
+        "player.placeatme 001423A7 {count} 300 0"
       ],
       "popup": {
         "text": "ALPHA DEATHCLAW",
@@ -41,7 +37,7 @@
       "label": "Spawn Glowing Deathclaw",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Glowing Deathclaw. Spawns right next to the streamer.",
+      "desc": "A Glowing Deathclaw. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -54,7 +50,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423A8 {count}"
+        "player.placeatme 001423A8 {count} 300 0"
       ],
       "popup": {
         "text": "GLOWING DEATHCLAW",
@@ -66,7 +62,7 @@
       "label": "Spawn Deathclaw Matriarch",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Deathclaw Matriarch. Spawns right next to the streamer.",
+      "desc": "A Deathclaw Matriarch. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -79,7 +75,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423A9 {count}"
+        "player.placeatme 001423A9 {count} 300 0"
       ],
       "popup": {
         "text": "DEATHCLAW MATRIARCH",
@@ -91,7 +87,7 @@
       "label": "Spawn Savage Deathclaw",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Savage Deathclaw. Spawns right next to the streamer.",
+      "desc": "A Savage Deathclaw. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -104,7 +100,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423AA {count}"
+        "player.placeatme 001423AA {count} 300 0"
       ],
       "popup": {
         "text": "SAVAGE DEATHCLAW",
@@ -116,7 +112,7 @@
       "label": "Spawn Albino Deathclaw",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Albino Deathclaw. Spawns right next to the streamer.",
+      "desc": "A Albino Deathclaw. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -129,7 +125,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423AB {count}"
+        "player.placeatme 001423AB {count} 300 0"
       ],
       "popup": {
         "text": "ALBINO DEATHCLAW",
@@ -141,7 +137,7 @@
       "label": "Spawn Chameleon Deathclaw",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Chameleon Deathclaw. Spawns right next to the streamer.",
+      "desc": "A Chameleon Deathclaw. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -154,7 +150,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423AC {count}"
+        "player.placeatme 001423AC {count} 300 0"
       ],
       "popup": {
         "text": "CHAMELEON DEATHCLAW",
@@ -166,7 +162,7 @@
       "label": "Spawn Mythic Deathclaw",
       "category": "Hurts",
       "icon": "🦖",
-      "desc": "A Mythic Deathclaw. Spawns right next to the streamer.",
+      "desc": "A Mythic Deathclaw. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -179,7 +175,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001423AD {count}"
+        "player.placeatme 001423AD {count} 300 0"
       ],
       "popup": {
         "text": "MYTHIC DEATHCLAW",
@@ -191,7 +187,7 @@
       "label": "Spawn Power Armor Raider",
       "category": "Hurts",
       "icon": "🤖",
-      "desc": "A raider in power armor. Spawns right next to the streamer.",
+      "desc": "A raider in power armor. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -204,7 +200,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001533A7 {count}"
+        "player.placeatme 001533A7 {count} 300 0"
       ],
       "popup": {
         "text": "POWER ARMOR RAIDER",
@@ -216,7 +212,7 @@
       "label": "Spawn Power Armor Raider Boss",
       "category": "Hurts",
       "icon": "🤖",
-      "desc": "A raider boss in power armor. Spawns right next to the streamer.",
+      "desc": "A raider boss in power armor. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -229,7 +225,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 00153391 {count}"
+        "player.placeatme 00153391 {count} 300 0"
       ],
       "popup": {
         "text": "POWER ARMOR RAIDER BOSS",
@@ -241,7 +237,7 @@
       "label": "Spawn Fat Man Raider",
       "category": "Hurts",
       "icon": "☢️",
-      "desc": "A raider in power armor carrying a Fat Man. Spawns right next to the streamer.",
+      "desc": "A raider in power armor carrying a Fat Man. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -254,7 +250,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 00225B64 {count}"
+        "player.placeatme 00225B64 {count} 300 0"
       ],
       "popup": {
         "text": "FAT MAN RAIDER",
@@ -266,7 +262,7 @@
       "label": "Spawn Power Armor Gunner Boss",
       "category": "Hurts",
       "icon": "🤖",
-      "desc": "A Gunner boss in power armor. Spawns right next to the streamer.",
+      "desc": "A Gunner boss in power armor. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -279,7 +275,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 0004CE40 {count}"
+        "player.placeatme 0004CE40 {count} 300 0"
       ],
       "popup": {
         "text": "POWER ARMOR GUNNER BOSS",
@@ -291,7 +287,7 @@
       "label": "Spawn Glowing Behemoth",
       "category": "Hurts",
       "icon": "👹",
-      "desc": "A glowing super mutant Behemoth. Spawns right next to the streamer.",
+      "desc": "A glowing super mutant Behemoth. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -304,7 +300,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 0012B97A {count}"
+        "player.placeatme 0012B97A {count} 300 0"
       ],
       "popup": {
         "text": "GLOWING BEHEMOTH",
@@ -316,7 +312,7 @@
       "label": "Spawn Epic Behemoth",
       "category": "Hurts",
       "icon": "👹",
-      "desc": "An epic super mutant Behemoth. Spawns right next to the streamer.",
+      "desc": "An epic super mutant Behemoth. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -329,7 +325,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 0012B97B {count}"
+        "player.placeatme 0012B97B {count} 300 0"
       ],
       "popup": {
         "text": "EPIC BEHEMOTH",
@@ -341,7 +337,7 @@
       "label": "Spawn Ancient Behemoth",
       "category": "Hurts",
       "icon": "👹",
-      "desc": "The biggest super mutant Behemoth. Spawns right next to the streamer.",
+      "desc": "The biggest super mutant Behemoth. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -354,7 +350,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 0012B97C {count}"
+        "player.placeatme 0012B97C {count} 300 0"
       ],
       "popup": {
         "text": "ANCIENT BEHEMOTH",
@@ -366,7 +362,7 @@
       "label": "Spawn Mirelurk Queen",
       "category": "Hurts",
       "icon": "🦀",
-      "desc": "A Mirelurk Queen. She spits acid and spawns babies. Spawns right next to the streamer.",
+      "desc": "A Mirelurk Queen. She spits acid and spawns babies. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -379,7 +375,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 000E12AB {count}"
+        "player.placeatme 000E12AB {count} 300 0"
       ],
       "popup": {
         "text": "MIRELURK QUEEN",
@@ -391,7 +387,7 @@
       "label": "Spawn Annihilator Sentry Bot",
       "category": "Hurts",
       "icon": "🛡️",
-      "desc": "An Annihilator Sentry Bot. Spawns right next to the streamer.",
+      "desc": "An Annihilator Sentry Bot. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -404,7 +400,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 00216357 {count}"
+        "player.placeatme 00216357 {count} 300 0"
       ],
       "popup": {
         "text": "ANNIHILATOR SENTRY BOT",
@@ -416,7 +412,7 @@
       "label": "Spawn Assaultron Dominator",
       "category": "Hurts",
       "icon": "⚔️",
-      "desc": "An Assaultron Dominator, with its head laser. Spawns right next to the streamer.",
+      "desc": "An Assaultron Dominator, with its head laser. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -429,7 +425,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001C246B {count}"
+        "player.placeatme 001C246B {count} 300 0"
       ],
       "popup": {
         "text": "ASSAULTRON DOMINATOR",
@@ -441,7 +437,7 @@
       "label": "Spawn Albino Yao Guai",
       "category": "Hurts",
       "icon": "🐻",
-      "desc": "An Albino Yao Guai (mutant bear). Spawns right next to the streamer.",
+      "desc": "An Albino Yao Guai (mutant bear). Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -454,7 +450,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001437F4 {count}"
+        "player.placeatme 001437F4 {count} 300 0"
       ],
       "popup": {
         "text": "ALBINO YAO GUAI",
@@ -466,7 +462,7 @@
       "label": "Spawn Rabid Yao Guai",
       "category": "Hurts",
       "icon": "🐻",
-      "desc": "A Rabid Yao Guai (mutant bear). Spawns right next to the streamer.",
+      "desc": "A Rabid Yao Guai (mutant bear). Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -479,7 +475,7 @@
         }
       ],
       "commands": [
-        "player.placeatme 001437F5 {count}"
+        "player.placeatme 001437F5 {count} 300 0"
       ],
       "popup": {
         "text": "RABID YAO GUAI",
@@ -491,7 +487,7 @@
       "label": "Spawn Random Deathclaw",
       "category": "Hurts",
       "icon": "🎲",
-      "desc": "One of the seven deathclaw kinds, at random. Spawns right next to the streamer.",
+      "desc": "One of the seven deathclaw kinds, at random. Spawns right in front of the streamer.",
       "params": [
         {
           "id": "count",
@@ -504,7 +500,7 @@
         }
       ],
       "commands": [
-        "player.placeatme {pick} {count}"
+        "player.placeatme {pick} {count} 300 0"
       ],
       "popup": {
         "text": "RANDOM DEATHCLAW",
@@ -579,12 +575,14 @@
           "player.setav speedmult 100",
           "player.modav carryweight 1",
           "player.modav carryweight -1"
-        ]
+        ],
+        "label": "FROZEN"
       },
       "popup": {
         "text": "FROZEN {seconds}s",
         "tone": "bad"
-      }
+      },
+      "commands": []
     },
     {
       "id": "remove_caps",
@@ -636,16 +634,18 @@
         ],
         "off": [
           "tgm"
-        ]
+        ],
+        "label": "INVINCIBILITY"
       },
       "popup": {
         "text": "INVINCIBLE {seconds}s",
         "tone": "good"
-      }
+      },
+      "commands": []
     },
     {
       "id": "random_gun",
-      "label": "Random gun",
+      "label": "Give random gun",
       "category": "Helps",
       "icon": "🔫",
       "desc": "Gives the streamer a random rifle or pistol with random mods (the game's own loot roll), plus a mixed stack of ammo.",
@@ -671,7 +671,7 @@
     },
     {
       "id": "random_big_gun",
-      "label": "Random big gun",
+      "label": "Give random modded gun",
       "category": "Helps",
       "icon": "💣",
       "desc": "Gives the streamer a Minigun, Gatling Laser, Fat Man or Missile Launcher (random mods), with ammo for it.",
@@ -697,7 +697,8 @@
       "popup": {
         "text": "BIG GUN",
         "tone": "good"
-      }
+      },
+      "commands": []
     },
     {
       "id": "add_caps",
@@ -724,5 +725,6 @@
         "tone": "good"
       }
     }
-  ]
+  ],
+  "file": "BlumMods.Fallout4.dll"
 }

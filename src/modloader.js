@@ -18,11 +18,13 @@ function pluginFor(game, manifest) {
   const exe = path.basename(game.exe || '').toLowerCase();
   return ((manifest && Array.isArray(manifest.games) && manifest.games) || []).find((g) => (g.exe || []).some((e) => String(e).toLowerCase() === exe)) || null;
 }
-const pluginDir = (game) => path.join(path.dirname(game.exe), 'BepInEx', 'plugins', 'BlumMods');
+const pluginDir = (game, entry) => (entry && entry.type === 'f4se'
+  ? path.join(path.dirname(game.exe), 'Data', 'F4SE', 'Plugins')
+  : path.join(path.dirname(game.exe), 'BepInEx', 'plugins', 'BlumMods'));
 function installedPluginVersion(game, entry) {
   try {
-    if (!fs.existsSync(path.join(pluginDir(game), entry.file))) return '';
-    return fs.readFileSync(path.join(pluginDir(game), entry.file + '.version'), 'utf8').trim() || '?';
+    if (!fs.existsSync(path.join(pluginDir(game, entry), entry.file))) return '';
+    return fs.readFileSync(path.join(pluginDir(game, entry), entry.file + '.version'), 'utf8').trim() || '?';
   } catch { return '?'; }
 }
 async function installPlugin(game, entry, fetchFn) {
@@ -32,10 +34,10 @@ async function installPlugin(game, entry, fetchFn) {
   const buf = Buffer.from(await res.arrayBuffer());
   if (!entry.sha256 || crypto.createHash('sha256').update(buf).digest('hex') !== entry.sha256) throw new Error('Plugin download was damaged');
   if (buf.length > 20 * 1024 * 1024) throw new Error('Plugin download is too large');
-  fs.mkdirSync(pluginDir(game), { recursive: true });
-  try { fs.writeFileSync(path.join(pluginDir(game), entry.file), buf); }
+  fs.mkdirSync(pluginDir(game, entry), { recursive: true });
+  try { fs.writeFileSync(path.join(pluginDir(game, entry), entry.file), buf); }
   catch (e) { throw new Error(/EPERM|EACCES|EBUSY/.test(e.code || '') ? 'the game is running, close it to update its plugin' : e.message); }
-  fs.writeFileSync(path.join(pluginDir(game), entry.file + '.version'), entry.version);
+  fs.writeFileSync(path.join(pluginDir(game, entry), entry.file + '.version'), entry.version);
 }
 
 // -> { kind, state: 'unsupported' | 'none' | 'installed' | 'ready', plugin: installed version or '', pluginLatest, hasActions }
@@ -43,6 +45,13 @@ function status(game, manifest) {
   // Console games need no mod loader and nothing installed: their actions are typed into the game's console.
   const ce = pluginFor(game, manifest);
   if (ce && ce.type === 'console') return { kind: 'console', state: 'ready', plugin: ce.version, pluginLatest: ce.version, hasActions: true };
+  // F4SE games (Fallout 4): the player installs F4SE and the Address Library from Nexus; BlumMods adds its DLL.
+  if (ce && ce.type === 'f4se') {
+    const dir = path.dirname(game.exe || '');
+    const f4se = fs.existsSync(path.join(dir, 'f4se_loader.exe'));
+    const addressLib = hasFiles(path.join(dir, 'Data', 'F4SE', 'Plugins'), /^version-1-\d+-\d+-\d+\.bin$/i);
+    return { kind: 'f4se', state: f4se && addressLib ? 'ready' : 'none', f4se, addressLib, plugin: f4se ? installedPluginVersion(game, ce) : '', pluginLatest: ce.version, hasActions: true };
+  }
   const st = loaderStatus(game);
   const entry = st.state === 'unsupported' ? null : pluginFor(game, manifest);
   return { ...st, plugin: entry && st.state !== 'none' ? installedPluginVersion(game, entry) : '', pluginLatest: entry ? entry.version : '', hasActions: !!entry };

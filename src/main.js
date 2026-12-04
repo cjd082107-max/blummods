@@ -281,7 +281,7 @@ async function runAction(a, ev) {
       const params = a.params || {};
       const cg = data.games.find((x) => x.id === data.activeGameId);
       const centry = cg && modloader.pluginFor(cg, pluginManifest);
-      if (centry?.type === 'console') {
+      if (centry?.type === 'console' || centry?.type === 'f4se') {
         const act = centry.actions.find((x) => x.id === a.action);
         if (!act) { log(`${cg.name} has no action "${a.action}". Update BlumMods.`, 'warn'); break; }
         const what = consoleRunnerFor(cg, centry).run(act, params);
@@ -318,6 +318,17 @@ function consoleRunnerFor(game, entry) {
   if (consoleRunner && consoleGameId === game.id) return consoleRunner;
   if (consoleRunner) consoleRunner.clearTimed();
   consoleGameId = game.id;
+  if (entry.type === 'f4se') {
+    // Fallout 4 with the BlumMods F4SE mod: send the lines to the mod, which runs them inside the game.
+    const toMod = (msg) => { if (!mods.size) { log(`${game.name}: the BlumMods mod isn't connected. Launch the game from BlumMods (it starts through F4SE).`, 'warn'); return; } broadcast(modWss, msg); };
+    consoleRunner = new ConsoleRunner({
+      write: async (lines) => toMod({ type: 'lines', lines }),
+      timer: (key, label, seconds) => { if (mods.size) broadcast(modWss, { type: 'timer', key, label, seconds }); },
+      now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
+      random: Math.random, log,
+    });
+    return consoleRunner;
+  }
   const bat = entry.console?.bat || 'blum';
   const conKey = entry.console?.key || '`';
   const tap = async (k) => { await keys.press(k, 25); await sleep(20); };
@@ -567,11 +578,13 @@ const MANIFEST_FILE = () => path.join(app.getPath('userData'), 'plugins.json');
 let pluginManifest = { games: [] };
 function cleanManifest(m) {
   // A plugin is either a DLL for the game's mod loader, or (type "console") a list of console lines: no download.
-  const isConsole = (g) => g && g.type === 'console';
+  // "f4se" (Fallout 4): a native mod DLL that runs the same lines inside the game, without the console.
+  const isConsole = (g) => g && (g.type === 'console' || g.type === 'f4se');
+  const isLinesDll = (g) => g && g.type === 'f4se';
   const lines = (a, n = 20) => (Array.isArray(a) ? a : []).slice(0, n).map((l) => str(l, 160)).filter((l) => SAFE_LINE.test(l));
-  const games = (Array.isArray(m?.games) ? m.games : []).slice(0, 200).filter((g) => isConsole(g) || (g && /^[\w.-]+\.dll$/i.test(g.file || '') && /^[0-9a-f]{64}$/i.test(g.sha256 || ''))).map((g) => ({
+  const games = (Array.isArray(m?.games) ? m.games : []).slice(0, 200).filter((g) => (isConsole(g) && !isLinesDll(g)) || (g && /^[\w.-]+\.dll$/i.test(g.file || '') && /^[0-9a-f]{64}$/i.test(g.sha256 || ''))).map((g) => ({
     id: str(g.id, 60), name: str(g.name, 120), exe: (Array.isArray(g.exe) ? g.exe : []).slice(0, 10).map((e) => str(e, 120)), version: str(g.version, 20).replace(/[^\w.-]/g, ''),
-    ...(isConsole(g)
+    ...(isLinesDll(g) ? { type: 'f4se', file: g.file, sha256: g.sha256.toLowerCase() } : isConsole(g)
       ? { type: 'console', console: { bat: /^\w{1,20}$/.test(g.console?.bat || '') ? g.console.bat : 'blum', key: /^[`~\w]{1,10}$/.test(g.console?.key || '') ? g.console.key : '`' } }
       : { file: g.file, sha256: g.sha256.toLowerCase() }),
     actions: (Array.isArray(g.actions) ? g.actions : []).slice(0, 300).filter((a) => a && /^[\w.-]{1,60}$/.test(a.id || '')).map((a) => ({
@@ -579,7 +592,7 @@ function cleanManifest(m) {
       popup: a.popup && typeof a.popup.text === 'string' ? { text: str(a.popup.text, 80), tone: ['good', 'bad', 'multiplier'].includes(a.popup.tone) ? a.popup.tone : 'good' } : null,
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
-        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off) } : null,
+        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off) } : null,
       } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),
     })),
@@ -788,7 +801,15 @@ function wireIpc() {
       log(`${g.name} is already running, so it wasn't started again. Its triggers are active.`, 'good');
       return true;
     }
-    if (/\.(lnk|url)$/i.test(g.exe)) { const err = await shell.openPath(g.exe); if (err) log(err, 'bad'); }
+    const f4seLoader = modloader.pluginFor(g, pluginManifest)?.type === 'f4se' ? path.join(path.dirname(g.exe), 'f4se_loader.exe') : '';
+    if (f4seLoader && fs.existsSync(f4seLoader)) {
+      // F4SE games must start through f4se_loader.exe, or the mod doesn't load. Steam just has to be running.
+      try { spawn(f4seLoader, [], { cwd: path.dirname(g.exe), detached: true, stdio: 'ignore' }).unref(); }
+      catch (e) { log(`Couldn't start ${g.name} through F4SE: ${e.message}`, 'bad'); return false; }
+    } else if (f4seLoader) {
+      log(`${g.name} needs F4SE for its BlumMods mod. Install F4SE and the Address Library first (see the game card).`, 'bad');
+      return false;
+    } else if (/\.(lnk|url)$/i.test(g.exe)) { const err = await shell.openPath(g.exe); if (err) log(err, 'bad'); }
     else if (appId) {
       if (modloader.pluginFor(g, pluginManifest) && await steamOpenedByGame()) {
         log(`Steam was opened by a game, so ${g.name} would start WITHOUT its mod. Fix: right-click the Steam icon in the tray → Exit, open Steam again, then press Launch again.`, 'bad');
@@ -802,7 +823,7 @@ function wireIpc() {
       try { spawn(g.exe, g.launchArgs ? g.launchArgs.split(' ') : [], { cwd: path.dirname(g.exe), detached: true, stdio: 'ignore' }).unref(); }
       catch (e) { log(`Couldn't launch ${g.name}: ${e.message}`, 'bad'); return false; }
     }
-    log(`Launched ${g.name}${appId ? ' through Steam' : ''} — its triggers are now active`, 'good');
+    log(`Launched ${g.name}${f4seLoader ? ' through F4SE' : appId ? ' through Steam' : ''} — its triggers are now active`, 'good');
     // A modded game says hello within a minute or two. If it doesn't, the likely reason is a Steam that a game opened.
     if (modloader.pluginFor(g, pluginManifest)) {
       const launchedAt = Date.now();

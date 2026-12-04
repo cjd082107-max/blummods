@@ -2,3 +2,7 @@ node_modules/
 dist/
 bin/
 obj/
+plugins/fallout-4/f4se/lib/
+plugins/fallout-4/f4se/build/
+plugins/fallout-4/f4se/.xmake/
+plugins/fallout-4/bin/
