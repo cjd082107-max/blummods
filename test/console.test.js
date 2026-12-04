@@ -45,11 +45,9 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   // pick and choices
   r = rig(); c = new ConsoleRunner(r.io);
   c.run(act('spawn_random_deathclaw'), {});
-  c.run(act('random_big_gun'), {});
   await settle();
   const all = r.runs.flat();
   assert.ok(all.includes('player.placeatme 001423AD 1 300 0'), 'random deathclaw uses the last pick with random 0.99');
-  assert.ok(all.includes('player.additem 00188A78 1') && all.includes('player.additem 000CABA3 10'), 'big gun comes with its ammo');
 
   // invincible: on once, more gifts add time, off once at the end
   r = rig(); c = new ConsoleRunner(r.io);
@@ -73,17 +71,31 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
 
   // every Fallout 4 action fills to safe lines
   r = rig(); c = new ConsoleRunner(r.io);
-  for (const a of fo4.actions) { if (!a.timed) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
+  for (const a of fo4.actions) { if (!a.timed && !a.custom) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
 
-  // random gun: one gun plus one part from every section, sent to the mod (not typed lines)
+  // random gun: one gun plus one part for each of ITS slots (only parts made for it), sent to the mod
   r = rig(); const guns = []; r.io.gun = (g) => guns.push(g); c = new ConsoleRunner(r.io);
   const rg = act('random_gun');
-  assert.deepStrictEqual(Object.keys(rg.gun.parts), ['scope', 'muzzle', 'barrel', 'grip', 'magazine', 'receiver']);
-  assert.ok(rg.gun.guns.length >= 25 && Object.values(rg.gun.parts).every((l) => l.length > 20 && l.every((id) => /^[0-9A-F]{8}$/.test(id))));
+  assert.ok(rg.gun.guns.length >= 29, 'every gun, big guns included');
+  for (const id of ['0001F669', '000E27BC', '000BD56F', '0003F6F8']) assert.ok(rg.gun.guns.some((g) => g.weapon === id), 'big gun ' + id + ' is in the normal pool');
+  const ids = (g) => Object.values(g.parts).flat();
+  for (const g of rg.gun.guns) assert.ok(ids(g).every((id) => /^[0-9A-F]{8}$/.test(id)), g.name);
+  // no part is shared between two different base guns (each part belongs to one gun)
+  const owner = new Map();
+  for (const g of rg.gun.guns) for (const id of ids(g)) { if (owner.has(id) && owner.get(id) !== g.weapon) assert.fail(id + ' used by two guns'); owner.set(id, g.weapon); }
   c.run(rg, {}); await settle();
   assert.strictEqual(guns.length, 1); assert.strictEqual(r.runs.length, 0, 'no console lines for the gun');
-  assert.strictEqual(guns[0].weapon, rg.gun.guns[rg.gun.guns.length - 1]);
-  assert.strictEqual(guns[0].mods.length, 6); assert.strictEqual(guns[0].ammo, 60);
+  const last = rg.gun.guns[rg.gun.guns.length - 1];
+  assert.strictEqual(guns[0].weapon, last.weapon);
+  assert.strictEqual(guns[0].mods.length, Object.keys(last.parts).length);
+  assert.ok(guns[0].mods.every((m) => ids(last).includes(m)), 'only its own parts');
+  // modded gun: a named custom gun with tweaks, never a plain big gun
+  const mg = act('random_big_gun');
+  assert.ok(!mg.choices && mg.custom.length >= 10);
+  for (const cg of mg.custom) assert.ok(cg.name && cg.mods.length && cg.tweak && /^[0-9A-F]{8}$/.test(cg.weapon), cg.name);
+  assert.ok(mg.custom.some((cg) => cg.name === 'Nuke Buckshot Pistol' && cg.tweak.projectile === '000E6B2F' && cg.tweak.projectiles >= 10));
+  guns.length = 0; c.run(mg, {}); await settle();
+  assert.strictEqual(guns.length, 1); assert.strictEqual(guns[0].name, mg.custom[mg.custom.length - 1].name); assert.ok(guns[0].tweak);
   // without the mod (console mode) the old lines still run
   r = rig(); c = new ConsoleRunner(r.io); c.run(rg, {}); await settle();
   assert.ok(r.runs.flat().some((l) => l.startsWith('player.additem 000673')));

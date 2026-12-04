@@ -314,15 +314,28 @@ async function runAction(a, ev) {
 }
 // ---------- console games (Fallout 4...): write the lines to a .txt, then "bat" it from the game's console ----------
 let consoleRunner = null, consoleGameId = null;
-// A "random gun" pool: base gun form IDs and part (OMOD) form IDs by section. Hex IDs only.
+// Fallout 4 gun pools. Hex form IDs only.
+const hexIds = (list, n) => (Array.isArray(list) ? list : []).slice(0, n).map(String).filter((x) => /^[0-9A-Fa-f]{8}$/.test(x));
+const isHex = (x) => /^[0-9A-Fa-f]{8}$/.test(String(x || ''));
+// "Random gun": each gun with only the parts made for it, by slot (Carter, 2026-12-04: compatible parts only).
 function cleanGun(g) {
   if (!g || typeof g !== 'object') return null;
-  const ids = (list, n) => (Array.isArray(list) ? list : []).slice(0, n).map(String).filter((x) => /^[0-9A-Fa-f]{8}$/.test(x));
-  const guns = ids(g.guns, 200);
-  const parts = {};
-  for (const [k, v] of Object.entries(g.parts && typeof g.parts === 'object' ? g.parts : {}).slice(0, 12)) if (/^[a-z_]{1,20}$/i.test(k)) { const l = ids(v, 1000); if (l.length) parts[k] = l; }
+  const guns = (Array.isArray(g.guns) ? g.guns : []).slice(0, 200).filter((x) => x && isHex(x.weapon)).map((x) => {
+    const parts = {};
+    for (const [k, v] of Object.entries(x.parts && typeof x.parts === 'object' ? x.parts : {}).slice(0, 12)) if (/^[a-z_]{1,20}$/i.test(k)) { const l = hexIds(v, 500); if (l.length) parts[k] = l; }
+    return { weapon: x.weapon, name: str(x.name, 60), parts };
+  });
   if (!guns.length) return null;
-  return { guns, parts, ammo: Math.round(Math.min(1000, Math.max(0, Number(g.ammo) || 60))) };
+  return { guns, ammo: Math.round(Math.min(1000, Math.max(0, Number(g.ammo) || 60))) };
+}
+// "Random modded gun": fixed custom guns. tweak = what the mod changes on top of the parts.
+function cleanCustom(list) {
+  const n = (v, max) => Math.min(max, Math.max(0, Number(v) || 0));
+  const out = (Array.isArray(list) ? list : []).slice(0, 50).filter((c) => c && isHex(c.weapon) && /^[\w .'-]{1,40}$/.test(c.name || '')).map((c) => ({
+    name: c.name, weapon: c.weapon, mods: hexIds(c.mods, 20), ammo: Math.round(n(c.ammo, 1000)),
+    tweak: { projectile: isHex(c.tweak?.projectile) ? c.tweak.projectile : '', projectiles: Math.round(n(c.tweak?.projectiles, 30)), speed: n(c.tweak?.speed, 10), damage: Math.round(n(c.tweak?.damage, 2000)) },
+  }));
+  return out.length ? out : null;
 }
 
 function consoleRunnerFor(game, entry) {
@@ -335,7 +348,7 @@ function consoleRunnerFor(game, entry) {
     consoleRunner = new ConsoleRunner({
       write: async (lines) => toMod({ type: 'lines', lines }),
       timer: (key, label, seconds) => { if (mods.size) broadcast(modWss, { type: 'timer', key, label, seconds }); },
-      gun: (g) => toMod({ type: 'gun', weapon: g.weapon, mods: g.mods, ammo: g.ammo }),
+      gun: (g) => toMod({ type: 'gun', weapon: g.weapon, mods: g.mods, ammo: g.ammo, name: g.name || '', tweak: g.tweak || null }),
       now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
       random: Math.random, log,
     });
@@ -605,7 +618,7 @@ function cleanManifest(m) {
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
         timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off) } : null,
-        gun: cleanGun(a.gun),
+        gun: cleanGun(a.gun), custom: cleanCustom(a.custom),
       } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),
     })),

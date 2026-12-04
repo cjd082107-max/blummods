@@ -12,9 +12,12 @@
 //       io.timer(key, label, seconds) is told when it starts, gets more time, and ends (seconds 0), so the game
 //       can show a countdown (Carter, 2026-12-04: every timed event gets an on-screen timer).
 //       on runs once when the effect starts, off when the time is up; more gifts add more time.
-//   "gun": { "guns": ["0001F669", ...], "parts": { "scope": [...], "muzzle": [...] }, "ammo": 60 }
-//       one random gun plus one random part from every section, forced on whether it fits or not
-//       (Carter, 2026-12-04). Needs io.gun({ weapon, mods, ammo }) (the F4SE mod); without it "commands" run.
+//   "gun": { "guns": [{ "weapon": "00004822", "name": "10mm", "parts": { "receiver": [...], "barrel": [...] } }], "ammo": 60 }
+//       one random gun plus one random part for each of ITS slots (only parts made for that gun: forced
+//       foreign parts glitched, Carter 2026-12-04). Needs io.gun({ weapon, mods, ammo }) (the F4SE mod).
+//   "custom": [{ "name": "Nuke Buckshot Pistol", "weapon": "00004822", "mods": [...], "ammo": 40,
+//                "tweak": { "projectile": "000E6B2F", "projectiles": 12, "speed": 0, "damage": 0 } }]
+//       one of these custom modded guns, named; the mod applies the tweak and re-applies it after loads.
 
 const SAFE_LINE = /^[\w .:{}+-]{1,160}$/;
 
@@ -47,6 +50,7 @@ class ConsoleRunner {
     const pick = act.pick && act.pick.length ? act.pick[Math.floor(this.io.random() * act.pick.length) % act.pick.length] : '';
     if (act.timed) return this.runTimed(act, v, pick);
     if (act.gun && act.gun.guns && act.gun.guns.length && this.io.gun) return this.runGun(act.gun);
+    if (act.custom && act.custom.length && this.io.gun) return this.runCustom(act.custom);
     const group = act.choices && act.choices.length ? act.choices[Math.floor(this.io.random() * act.choices.length) % act.choices.length] : [];
     const lines = fill([...(act.commands || []), ...group], v, pick);
     if (!lines.length) return 'nothing to run';
@@ -54,12 +58,20 @@ class ConsoleRunner {
     return lines.join(' ; ');
   }
 
+  // One random gun, then one random part for every slot that gun has (only parts made for it).
   runGun(g) {
     const one = (list) => list[Math.floor(this.io.random() * list.length) % list.length];
-    const weapon = one(g.guns);
-    const mods = Object.values(g.parts || {}).filter((l) => l && l.length).map(one);
-    try { this.io.gun({ weapon, mods, ammo: g.ammo ?? 60 }); } catch (e) { this.io.log(`Random gun failed: ${e.message}`, 'warn'); }
-    return `gun ${weapon} + ${mods.length} parts`;
+    const gun = one(g.guns);
+    const mods = Object.values(gun.parts || {}).filter((l) => l && l.length).map(one);
+    try { this.io.gun({ weapon: gun.weapon, mods, ammo: g.ammo ?? 60 }); } catch (e) { this.io.log(`Random gun failed: ${e.message}`, 'warn'); }
+    return `${gun.name || gun.weapon} + ${mods.length} parts`;
+  }
+
+  // One of the custom modded guns (named, with the mod's tweaks on top of its parts).
+  runCustom(list) {
+    const c = list[Math.floor(this.io.random() * list.length) % list.length];
+    try { this.io.gun({ weapon: c.weapon, mods: c.mods, ammo: c.ammo, name: c.name, tweak: c.tweak }); } catch (e) { this.io.log(`Modded gun failed: ${e.message}`, 'warn'); }
+    return c.name;
   }
 
   runTimed(act, v, pick) {

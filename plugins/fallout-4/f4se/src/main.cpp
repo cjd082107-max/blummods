@@ -11,12 +11,12 @@
 // Messages from the app:
 //   {"type":"lines","lines":["player.placeatme 001423AD 1 300 0", ...]}
 //   {"type":"timer","key":"god","label":"INVINCIBILITY","seconds":30}   (seconds 0 = remove)
-//   {"type":"gun","weapon":"0001F669","mods":["000F1E37", ...],"ammo":60}  (random gun, parts forced on)
+//   {"type":"gun","weapon":"0001F669","mods":["000F1E37", ...],"ammo":60,"name":"","tweak":{...}}  (random / custom gun, equipped)
 // Messages to the app: {"type":"hello",...} and {"type":"log","text":"..."}.
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.1.1";
+	constexpr auto PLUGIN_VERSION = "2.2.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -221,11 +221,13 @@ namespace
 		});
 	}
 
-	// ---------- random gun with forced parts ----------
-	// Carter (2026-12-04): one random gun plus one random part from every section (scope, muzzle, barrel,
-	// grip, magazine, receiver), taken from ANY gun and forced on even if it looks odd. The app picks the IDs;
-	// here the parts are added with removeInvalidMods = false so the game doesn't throw away the ones that
-	// were made for another gun.
+	// ---------- guns ----------
+	// "Give random gun": one random gun with a random part in each of its own slots (the app picks only parts
+	// made for that gun; forced foreign parts glitched the model and the firing, Carter 2026-12-04).
+	// "Give random modded gun": a named custom gun (parts + legendary parts) plus a tweak the mod applies on
+	// top: another projectile, more projectiles per shot, faster firing, more damage. Instance data is rebuilt
+	// by the game on loads and workbench edits, so the tweaks are kept in BlumMods.guns.txt (by gun name) and
+	// re-applied every few seconds to any gun in his inventory with that name.
 	std::uint32_t HexId(const std::string& s)
 	{
 		try { return static_cast<std::uint32_t>(std::stoul(s, nullptr, 16)); } catch (...) { return 0; }
@@ -236,33 +238,139 @@ namespace
 		switch (ammoId) {
 		case 0x000E6B2E: return 4;    // mini nuke
 		case 0x000CABA3: return 8;    // missile
-		case 0x00075FE4: return 2;    // fusion core
+		case 0x00075FE4: return std::max(2, normal);  // fusion core
 		case 0x000CAC78: return 400;  // flamer fuel
 		default:         return normal;
 		}
 	}
 
-	void GiveGun(std::uint32_t weaponId, std::vector<std::uint32_t> modIds, int ammoCount)
+	struct Tweak
+	{
+		std::uint32_t projectile = 0;   // BGSProjectile form ID, 0 = keep
+		int           projectiles = 0;  // per shot, 0 = keep
+		float         speed = 0;        // multiplier on the base gun's firing speed, 0 = keep
+		int           damage = 0;       // base damage, 0 = keep
+		[[nodiscard]] bool Any() const { return projectile || projectiles > 0 || speed > 0 || damage > 0; }
+	};
+	std::mutex                      g_tweakLock;
+	std::map<std::string, Tweak>    g_tweaks;   // custom gun name -> tweak
+	bool                            g_tweaksLoaded = false;
+	std::set<const void*>           g_ourRanged; // RangedData blocks we allocated (so we change them in place)
+
+	std::wstring TweakFile()
+	{
+		std::wstring out;
+		PWSTR docs = nullptr;
+		if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
+			out = std::wstring(docs) + L"\\My Games\\Fallout4\\F4SE\\BlumMods.guns.txt";
+			CoTaskMemFree(docs);
+		}
+		return out;
+	}
+
+	void LoadTweaks()  // caller holds g_tweakLock
+	{
+		if (g_tweaksLoaded) return;
+		g_tweaksLoaded = true;
+		std::ifstream in(TweakFile());
+		std::string line;
+		while (std::getline(in, line)) {
+			std::vector<std::string> f;
+			std::size_t start = 0, bar;
+			while ((bar = line.find('|', start)) != std::string::npos) { f.push_back(line.substr(start, bar - start)); start = bar + 1; }
+			f.push_back(line.substr(start));
+			if (f.size() < 5 || f[0].empty()) continue;
+			Tweak t;
+			t.projectile = HexId(f[1]);
+			try { t.projectiles = std::stoi(f[2]); t.speed = std::stof(f[3]); t.damage = std::stoi(f[4]); } catch (...) {}
+			g_tweaks[f[0]] = t;
+		}
+	}
+
+	void SaveTweaks()  // caller holds g_tweakLock
+	{
+		std::ofstream out(TweakFile(), std::ios::trunc);
+		for (const auto& [name, t] : g_tweaks)
+			out << name << '|' << std::format("{:08X}", t.projectile) << '|' << t.projectiles << '|' << t.speed << '|' << t.damage << '\n';
+	}
+
+	// Sets the tweak on one gun's instance data. Safe to call again and again (absolute values).
+	void ApplyTweak(RE::TESObjectWEAP* weapon, RE::TESObjectWEAP::InstanceData* inst, const Tweak& t)
+	{
+		if (!weapon || !inst || !t.Any()) return;
+		if ((t.projectile || t.projectiles > 0) && inst->rangedData) {
+			auto rd = inst->rangedData;
+			if (!g_ourRanged.contains(rd)) {
+				// The ranged data can be shared with every gun of this type: give this gun its own copy.
+				auto copy = RE::malloc<RE::TESObjectWEAP::RangedData>();
+				if (!copy) return;
+				std::memcpy(copy, rd, sizeof(RE::TESObjectWEAP::RangedData));
+				g_ourRanged.insert(copy);
+				inst->rangedData = copy;
+				rd = copy;
+			}
+			if (t.projectile) {
+				if (auto proj = RE::TESForm::GetFormByID<RE::BGSProjectile>(t.projectile)) rd->overrideProjectile = proj;
+			}
+			if (t.projectiles > 0) rd->numProjectiles = static_cast<std::int8_t>(std::min(t.projectiles, 60));
+		}
+		if (t.speed > 0) inst->speed = weapon->weaponData.speed * t.speed;
+		if (t.damage > 0) inst->attackDamage = static_cast<std::uint16_t>(std::min(t.damage, 60000));
+	}
+
+	// Re-applies the tweaks to every custom gun in his inventory (game thread).
+	void ReapplyTweaks()
+	{
+		std::scoped_lock tl{ g_tweakLock };
+		LoadTweaks();
+		if (g_tweaks.empty()) return;
+		auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->inventoryList) return;
+		RE::BSAutoReadLock l{ player->inventoryList->rwLock };
+		for (auto& item : player->inventoryList->data) {
+			auto weapon = item.object ? item.object->As<RE::TESObjectWEAP>() : nullptr;
+			if (!weapon) continue;
+			std::uint32_t id = 0;
+			for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get(), ++id) {
+				auto text = stack->extra ? stack->extra->GetByType<RE::ExtraTextDisplayData>() : nullptr;
+				const char* name = text ? text->displayName.c_str() : nullptr;
+				if (!name || !*name) continue;
+				auto it = g_tweaks.find(name);
+				if (it == g_tweaks.end()) continue;
+				ApplyTweak(weapon, static_cast<RE::TESObjectWEAP::InstanceData*>(item.GetInstanceData(id)), it->second);
+			}
+		}
+	}
+
+	void GiveGun(std::uint32_t weaponId, std::vector<std::uint32_t> modIds, int ammoCount, std::string name, Tweak tweak)
 	{
 		F4SE::GetTaskInterface()->AddTask([=]() {
 			auto player = RE::PlayerCharacter::GetSingleton();
 			auto weapon = RE::TESForm::GetFormByID<RE::TESObjectWEAP>(weaponId);
-			if (!player || !weapon) { Say(std::format("Random gun: {:08X} is not a gun", weaponId)); return; }
+			if (!player || !weapon) { Say(std::format("Gun: {:08X} is not a gun", weaponId)); return; }
 
 			auto parts = new RE::BGSObjectInstanceExtra();
 			int added = 0;
 			for (auto id : modIds) {
 				auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(id);
-				if (!mod) { REX::WARN("Random gun: {:08X} is not a weapon part", id); continue; }
+				if (!mod) { REX::WARN("Gun: {:08X} is not a weapon part", id); continue; }
 				parts->AddMod(*mod, 0, 1, false);
 				++added;
 			}
 			RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
 			extra->AddExtra(parts);
-			auto instance = static_cast<RE::TESObjectWEAP::InstanceData*>(extra->CreateInstanceData(weapon, true));
+			auto instance = static_cast<RE::TESObjectWEAP::InstanceData*>(extra->CreateInstanceData(weapon, name.empty()));
+			if (!name.empty()) extra->SetOverrideName(name.c_str());
+			if (!name.empty() && tweak.Any()) {
+				std::scoped_lock tl{ g_tweakLock };
+				LoadTweaks();
+				g_tweaks[name] = tweak;
+				SaveTweaks();
+				ApplyTweak(weapon, instance, tweak);
+			}
 			player->AddObjectToContainer(weapon, extra, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
 
-			// Ammo for whatever it fires now (a receiver from another gun can change that).
+			// Ammo for whatever it fires.
 			RE::TESAmmo* ammo = instance && instance->ammo ? instance->ammo : weapon->weaponData.ammo;
 			if (ammo && ammoCount > 0) {
 				player->AddObjectToContainer(ammo, nullptr, AmmoAmount(ammo->GetFormID(), ammoCount), nullptr, RE::ITEM_REMOVE_REASON::kNone);
@@ -288,12 +396,16 @@ namespace
 					break;
 				}
 			}
+			if (stackInstance && stackInstance != instance && !name.empty() && tweak.Any()) {
+				std::scoped_lock tl{ g_tweakLock };
+				ApplyTweak(weapon, static_cast<RE::TESObjectWEAP::InstanceData*>(stackInstance), tweak);
+			}
 			if (found) {
 				if (auto equip = RE::ActorEquipManager::GetSingleton()) {
 					equipped = equip->EquipObject(player, RE::BGSObjectInstance(weapon, stackInstance), stackID, 1, nullptr, false, true, true, true, false);
 				}
 			}
-			Say(std::format("Random gun {:08X} with {} forced part(s), ammo {:08X}, {}", weaponId, added, ammo ? ammo->GetFormID() : 0, equipped ? "equipped" : "NOT equipped"));
+			Say(std::format("Gun {:08X} \"{}\" with {} part(s), ammo {:08X}, {}", weaponId, name, added, ammo ? ammo->GetFormID() : 0, equipped ? "equipped" : "NOT equipped"));
 		});
 	}
 
@@ -397,10 +509,13 @@ namespace
 		g_field.SetMember("visible", Scaleform::GFx::Value(!text.empty()));
 	}
 
+	std::atomic<bool> g_inGame{ false };  // a save is loaded (custom gun tweaks get re-applied)
+
 	void TimerLoop()
 	{
-		for (;;) {
+		for (int tick = 0;; ++tick) {
 			std::this_thread::sleep_for(250ms);
+			if (tick % 12 == 0 && g_inGame) F4SE::GetTaskInterface()->AddTask([]() { try { ReapplyTweaks(); } catch (...) {} });
 			bool any;
 			{ std::scoped_lock l{ g_timerLock }; any = !g_timers.empty(); }
 			static bool wasAny = false;
@@ -417,7 +532,14 @@ namespace
 		} else if (type == "gun") {
 			std::vector<std::uint32_t> mods;
 			for (const auto& m : GetStringArray(json, "mods")) if (auto id = HexId(m)) mods.push_back(id);
-			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), (int)GetNumber(json, "ammo", 60));
+			Tweak t;
+			t.projectile = HexId(GetString(json, "projectile"));
+			t.projectiles = (int)GetNumber(json, "projectiles", 0);
+			t.speed = (float)GetNumber(json, "speed", 0);
+			t.damage = (int)GetNumber(json, "damage", 0);
+			auto name = GetString(json, "name");
+			if (name.size() > 40) name.resize(40);
+			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), (int)GetNumber(json, "ammo", 60), name, t);
 		} else if (type == "timer") {
 			auto key = GetString(json, "key");
 			auto label = GetString(json, "label");
@@ -431,7 +553,13 @@ namespace
 
 	void OnF4SE(F4SE::MessagingInterface::Message* a_msg)
 	{
-		if (a_msg && a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
+		if (!a_msg) return;
+		if (a_msg->type == F4SE::MessagingInterface::kPreLoadGame) g_inGame = false;
+		if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
+			g_inGame = true;
+			try { ReapplyTweaks(); } catch (...) {}
+		}
+		if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
 			static bool started = false;
 			if (started) return;
 			started = true;
