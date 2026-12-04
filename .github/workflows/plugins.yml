@@ -28,7 +28,7 @@ jobs:
         run: |
           # On failure, post the compiler errors as annotations (public, readable without signing in).
           set -o pipefail
-          if ! { xmake f -m releasedbg -y && xmake -y; } 2>&1 | tee build.log; then
+          if ! { xmake f -p windows -a x64 -m releasedbg --toolchain=msvc -y && xmake -y; } 2>&1 | tee build.log; then
             errs=$(grep -iE "error|fatal|cannot|failed|not found" build.log | head -60 | cut -c1-500 | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
             echo "::error title=f4se build errors::$errs"
             tail=$(tail -40 build.log | cut -c1-500 | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
