@@ -314,6 +314,17 @@ async function runAction(a, ev) {
 }
 // ---------- console games (Fallout 4...): write the lines to a .txt, then "bat" it from the game's console ----------
 let consoleRunner = null, consoleGameId = null;
+// A "random gun" pool: base gun form IDs and part (OMOD) form IDs by section. Hex IDs only.
+function cleanGun(g) {
+  if (!g || typeof g !== 'object') return null;
+  const ids = (list, n) => (Array.isArray(list) ? list : []).slice(0, n).map(String).filter((x) => /^[0-9A-Fa-f]{8}$/.test(x));
+  const guns = ids(g.guns, 200);
+  const parts = {};
+  for (const [k, v] of Object.entries(g.parts && typeof g.parts === 'object' ? g.parts : {}).slice(0, 12)) if (/^[a-z_]{1,20}$/i.test(k)) { const l = ids(v, 1000); if (l.length) parts[k] = l; }
+  if (!guns.length) return null;
+  return { guns, parts, ammo: Math.round(Math.min(1000, Math.max(0, Number(g.ammo) || 60))) };
+}
+
 function consoleRunnerFor(game, entry) {
   if (consoleRunner && consoleGameId === game.id) return consoleRunner;
   if (consoleRunner) consoleRunner.clearTimed();
@@ -324,6 +335,7 @@ function consoleRunnerFor(game, entry) {
     consoleRunner = new ConsoleRunner({
       write: async (lines) => toMod({ type: 'lines', lines }),
       timer: (key, label, seconds) => { if (mods.size) broadcast(modWss, { type: 'timer', key, label, seconds }); },
+      gun: (g) => toMod({ type: 'gun', weapon: g.weapon, mods: g.mods, ammo: g.ammo }),
       now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
       random: Math.random, log,
     });
@@ -593,6 +605,7 @@ function cleanManifest(m) {
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
         timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off) } : null,
+        gun: cleanGun(a.gun),
       } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),
     })),

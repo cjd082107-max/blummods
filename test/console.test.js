@@ -75,6 +75,19 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   r = rig(); c = new ConsoleRunner(r.io);
   for (const a of fo4.actions) { if (!a.timed) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
 
+  // random gun: one gun plus one part from every section, sent to the mod (not typed lines)
+  r = rig(); const guns = []; r.io.gun = (g) => guns.push(g); c = new ConsoleRunner(r.io);
+  const rg = act('random_gun');
+  assert.deepStrictEqual(Object.keys(rg.gun.parts), ['scope', 'muzzle', 'barrel', 'grip', 'magazine', 'receiver']);
+  assert.ok(rg.gun.guns.length >= 25 && Object.values(rg.gun.parts).every((l) => l.length > 20 && l.every((id) => /^[0-9A-F]{8}$/.test(id))));
+  c.run(rg, {}); await settle();
+  assert.strictEqual(guns.length, 1); assert.strictEqual(r.runs.length, 0, 'no console lines for the gun');
+  assert.strictEqual(guns[0].weapon, rg.gun.guns[rg.gun.guns.length - 1]);
+  assert.strictEqual(guns[0].mods.length, 6); assert.strictEqual(guns[0].ammo, 60);
+  // without the mod (console mode) the old lines still run
+  r = rig(); c = new ConsoleRunner(r.io); c.run(rg, {}); await settle();
+  assert.ok(r.runs.flat().some((l) => l.startsWith('player.additem 000673')));
+
   // Fallout 4 runs through its F4SE mod
   const game = { exe: path.join('E:', 'SteamLibrary', 'steamapps', 'common', 'Fallout 4', 'Fallout4.exe'), engine: 'Other' };
   // an F4SE game without F4SE installed asks for it

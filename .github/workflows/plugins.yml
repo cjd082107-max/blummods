@@ -24,9 +24,17 @@ jobs:
           git -C plugins/fallout-4/f4se/lib/commonlibf4 submodule update --init --recursive
       - name: Build
         working-directory: plugins/fallout-4/f4se
+        shell: bash
         run: |
-          xmake f -m releasedbg -y
-          xmake -y
+          # On failure, post the compiler errors as annotations (public, readable without signing in).
+          set -o pipefail
+          if ! { xmake f -m releasedbg -y && xmake -y; } 2>&1 | tee build.log; then
+            errs=$(grep -iE "error|fatal|cannot|failed|not found" build.log | head -60 | cut -c1-500 | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=f4se build errors::$errs"
+            tail=$(tail -40 build.log | cut -c1-500 | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::warning title=f4se build log tail::$tail"
+            exit 1
+          fi
       - name: Collect
         shell: bash
         run: |

@@ -11,11 +11,12 @@
 // Messages from the app:
 //   {"type":"lines","lines":["player.placeatme 001423AD 1 300 0", ...]}
 //   {"type":"timer","key":"god","label":"INVINCIBILITY","seconds":30}   (seconds 0 = remove)
+//   {"type":"gun","weapon":"0001F669","mods":["000F1E37", ...],"ammo":60}  (random gun, parts forced on)
 // Messages to the app: {"type":"hello",...} and {"type":"log","text":"..."}.
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.0.0";
+	constexpr auto PLUGIN_VERSION = "2.1.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -220,6 +221,56 @@ namespace
 		});
 	}
 
+	// ---------- random gun with forced parts ----------
+	// Carter (2026-12-04): one random gun plus one random part from every section (scope, muzzle, barrel,
+	// grip, magazine, receiver), taken from ANY gun and forced on even if it looks odd. The app picks the IDs;
+	// here the parts are added with removeInvalidMods = false so the game doesn't throw away the ones that
+	// were made for another gun.
+	std::uint32_t HexId(const std::string& s)
+	{
+		try { return static_cast<std::uint32_t>(std::stoul(s, nullptr, 16)); } catch (...) { return 0; }
+	}
+
+	int AmmoAmount(std::uint32_t ammoId, int normal)
+	{
+		switch (ammoId) {
+		case 0x000E6B2E: return 4;    // mini nuke
+		case 0x000CABA3: return 8;    // missile
+		case 0x00075FE4: return 2;    // fusion core
+		case 0x000CAC78: return 400;  // flamer fuel
+		default:         return normal;
+		}
+	}
+
+	void GiveGun(std::uint32_t weaponId, std::vector<std::uint32_t> modIds, int ammoCount)
+	{
+		F4SE::GetTaskInterface()->AddTask([=]() {
+			auto player = RE::PlayerCharacter::GetSingleton();
+			auto weapon = RE::TESForm::GetFormByID<RE::TESObjectWEAP>(weaponId);
+			if (!player || !weapon) { Say(std::format("Random gun: {:08X} is not a gun", weaponId)); return; }
+
+			auto parts = new RE::BGSObjectInstanceExtra();
+			int added = 0;
+			for (auto id : modIds) {
+				auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(id);
+				if (!mod) { REX::WARN("Random gun: {:08X} is not a weapon part", id); continue; }
+				parts->AddMod(*mod, 0, 1, false);
+				++added;
+			}
+			RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
+			extra->AddExtra(parts);
+			auto instance = static_cast<RE::TESObjectWEAP::InstanceData*>(extra->CreateInstanceData(weapon, true));
+			player->AddObjectToContainer(weapon, extra, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
+
+			// Ammo for whatever it fires now (a receiver from another gun can change that).
+			RE::TESAmmo* ammo = instance && instance->ammo ? instance->ammo : weapon->weaponData.ammo;
+			if (ammo && ammoCount > 0) {
+				player->AddObjectToContainer(ammo, nullptr, AmmoAmount(ammo->GetFormID(), ammoCount), nullptr, RE::ITEM_REMOVE_REASON::kNone);
+			}
+			Say(std::format("Random gun {:08X} with {} forced part(s), ammo {:08X}", weaponId, added, ammo ? ammo->GetFormID() : 0));
+		});
+	}
+
 	// ---------- the HUD countdown ----------
 	struct Timer
 	{
@@ -253,8 +304,8 @@ namespace
 		auto ui = RE::UI::GetSingleton();
 		if (!ui) return;
 		auto menu = ui->GetMenu("HUDMenu"sv);
-		if (!menu || !menu->uiMovie || !menu->uiMovie->asMovieRoot) return;
-		auto& root = menu->uiMovie->asMovieRoot;
+		if (!menu || !menu->uiMovie) return;
+		auto& root = menu->uiMovie;  // GFx::Movie has GetVariable / CreateObject
 
 		// Build the text: one line per running timer.
 		std::string text;
@@ -337,6 +388,10 @@ namespace
 		const auto type = GetString(json, "type");
 		if (type == "lines") {
 			RunLines(GetStringArray(json, "lines"));
+		} else if (type == "gun") {
+			std::vector<std::uint32_t> mods;
+			for (const auto& m : GetStringArray(json, "mods")) if (auto id = HexId(m)) mods.push_back(id);
+			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), (int)GetNumber(json, "ammo", 60));
 		} else if (type == "timer") {
 			auto key = GetString(json, "key");
 			auto label = GetString(json, "label");

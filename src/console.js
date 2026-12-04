@@ -12,6 +12,9 @@
 //       io.timer(key, label, seconds) is told when it starts, gets more time, and ends (seconds 0), so the game
 //       can show a countdown (Carter, 2026-12-04: every timed event gets an on-screen timer).
 //       on runs once when the effect starts, off when the time is up; more gifts add more time.
+//   "gun": { "guns": ["0001F669", ...], "parts": { "scope": [...], "muzzle": [...] }, "ammo": 60 }
+//       one random gun plus one random part from every section, forced on whether it fits or not
+//       (Carter, 2026-12-04). Needs io.gun({ weapon, mods, ammo }) (the F4SE mod); without it "commands" run.
 
 const SAFE_LINE = /^[\w .:{}+-]{1,160}$/;
 
@@ -43,11 +46,20 @@ class ConsoleRunner {
     const v = paramValues(act, params);
     const pick = act.pick && act.pick.length ? act.pick[Math.floor(this.io.random() * act.pick.length) % act.pick.length] : '';
     if (act.timed) return this.runTimed(act, v, pick);
+    if (act.gun && act.gun.guns && act.gun.guns.length && this.io.gun) return this.runGun(act.gun);
     const group = act.choices && act.choices.length ? act.choices[Math.floor(this.io.random() * act.choices.length) % act.choices.length] : [];
     const lines = fill([...(act.commands || []), ...group], v, pick);
     if (!lines.length) return 'nothing to run';
     this.queue(lines);
     return lines.join(' ; ');
+  }
+
+  runGun(g) {
+    const one = (list) => list[Math.floor(this.io.random() * list.length) % list.length];
+    const weapon = one(g.guns);
+    const mods = Object.values(g.parts || {}).filter((l) => l && l.length).map(one);
+    try { this.io.gun({ weapon, mods, ammo: g.ammo ?? 60 }); } catch (e) { this.io.log(`Random gun failed: ${e.message}`, 'warn'); }
+    return `gun ${weapon} + ${mods.length} parts`;
   }
 
   runTimed(act, v, pick) {
