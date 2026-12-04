@@ -177,6 +177,7 @@ blum.on('games-added', ({ games, autoAdded }) => {
 async function refreshMods() { try { MODS = await blum.modStatus(); } catch { /* keep the last known */ } }
 function modRowHTML(g) {
   const m = MODS[g.id];
+  if (m && m.kind === 'console') return '<span class="mod-note ok">Console game · no mod needed (keep the game focused)</span>';
   if (!m || m.state === 'unsupported') return '<span class="mod-note">Keys and game feed only</span>';
   if (m.state === 'none') return '<button class="btn small" data-a="modsetup">🧩 Set up mods</button>';
   if (m.state === 'installed') return '<span class="mod-note warn">Mod loader installed. Launch the game once to finish.</span>';

@@ -40,6 +40,9 @@ async function installPlugin(game, entry, fetchFn) {
 
 // -> { kind, state: 'unsupported' | 'none' | 'installed' | 'ready', plugin: installed version or '', pluginLatest, hasActions }
 function status(game, manifest) {
+  // Console games need no mod loader and nothing installed: their actions are typed into the game's console.
+  const ce = pluginFor(game, manifest);
+  if (ce && ce.type === 'console') return { kind: 'console', state: 'ready', plugin: ce.version, pluginLatest: ce.version, hasActions: true };
   const st = loaderStatus(game);
   const entry = st.state === 'unsupported' ? null : pluginFor(game, manifest);
   return { ...st, plugin: entry && st.state !== 'none' ? installedPluginVersion(game, entry) : '', pluginLatest: entry ? entry.version : '', hasActions: !!entry };

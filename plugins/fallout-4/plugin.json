@@ -1,0 +1,728 @@
+{
+  "id": "fallout-4",
+  "name": "Fallout 4",
+  "type": "console",
+  "exe": [
+    "Fallout4.exe"
+  ],
+  "version": "1.0.0",
+  "console": {
+    "bat": "blum",
+    "key": "`"
+  },
+  "actions": [
+    {
+      "id": "spawn_deathclaw_alpha",
+      "label": "Spawn Alpha Deathclaw",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Alpha Deathclaw. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423A7 {count}"
+      ],
+      "popup": {
+        "text": "ALPHA DEATHCLAW",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_deathclaw_glowing",
+      "label": "Spawn Glowing Deathclaw",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Glowing Deathclaw. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423A8 {count}"
+      ],
+      "popup": {
+        "text": "GLOWING DEATHCLAW",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_deathclaw_matriarch",
+      "label": "Spawn Deathclaw Matriarch",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Deathclaw Matriarch. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423A9 {count}"
+      ],
+      "popup": {
+        "text": "DEATHCLAW MATRIARCH",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_deathclaw_savage",
+      "label": "Spawn Savage Deathclaw",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Savage Deathclaw. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423AA {count}"
+      ],
+      "popup": {
+        "text": "SAVAGE DEATHCLAW",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_deathclaw_albino",
+      "label": "Spawn Albino Deathclaw",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Albino Deathclaw. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423AB {count}"
+      ],
+      "popup": {
+        "text": "ALBINO DEATHCLAW",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_deathclaw_chameleon",
+      "label": "Spawn Chameleon Deathclaw",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Chameleon Deathclaw. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423AC {count}"
+      ],
+      "popup": {
+        "text": "CHAMELEON DEATHCLAW",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_deathclaw_mythic",
+      "label": "Spawn Mythic Deathclaw",
+      "category": "Hurts",
+      "icon": "🦖",
+      "desc": "A Mythic Deathclaw. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001423AD {count}"
+      ],
+      "popup": {
+        "text": "MYTHIC DEATHCLAW",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_raider_pa",
+      "label": "Spawn Power Armor Raider",
+      "category": "Hurts",
+      "icon": "🤖",
+      "desc": "A raider in power armor. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001533A7 {count}"
+      ],
+      "popup": {
+        "text": "POWER ARMOR RAIDER",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_raider_boss_pa",
+      "label": "Spawn Power Armor Raider Boss",
+      "category": "Hurts",
+      "icon": "🤖",
+      "desc": "A raider boss in power armor. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 00153391 {count}"
+      ],
+      "popup": {
+        "text": "POWER ARMOR RAIDER BOSS",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_raider_fatman",
+      "label": "Spawn Fat Man Raider",
+      "category": "Hurts",
+      "icon": "☢️",
+      "desc": "A raider in power armor carrying a Fat Man. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 00225B64 {count}"
+      ],
+      "popup": {
+        "text": "FAT MAN RAIDER",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_gunner_boss_pa",
+      "label": "Spawn Power Armor Gunner Boss",
+      "category": "Hurts",
+      "icon": "🤖",
+      "desc": "A Gunner boss in power armor. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 0004CE40 {count}"
+      ],
+      "popup": {
+        "text": "POWER ARMOR GUNNER BOSS",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_behemoth_glowing",
+      "label": "Spawn Glowing Behemoth",
+      "category": "Hurts",
+      "icon": "👹",
+      "desc": "A glowing super mutant Behemoth. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 0012B97A {count}"
+      ],
+      "popup": {
+        "text": "GLOWING BEHEMOTH",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_behemoth_epic",
+      "label": "Spawn Epic Behemoth",
+      "category": "Hurts",
+      "icon": "👹",
+      "desc": "An epic super mutant Behemoth. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 0012B97B {count}"
+      ],
+      "popup": {
+        "text": "EPIC BEHEMOTH",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_behemoth_ancient",
+      "label": "Spawn Ancient Behemoth",
+      "category": "Hurts",
+      "icon": "👹",
+      "desc": "The biggest super mutant Behemoth. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 0012B97C {count}"
+      ],
+      "popup": {
+        "text": "ANCIENT BEHEMOTH",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_mirelurk_queen",
+      "label": "Spawn Mirelurk Queen",
+      "category": "Hurts",
+      "icon": "🦀",
+      "desc": "A Mirelurk Queen. She spits acid and spawns babies. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 000E12AB {count}"
+      ],
+      "popup": {
+        "text": "MIRELURK QUEEN",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_sentry_bot",
+      "label": "Spawn Annihilator Sentry Bot",
+      "category": "Hurts",
+      "icon": "🛡️",
+      "desc": "An Annihilator Sentry Bot. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 00216357 {count}"
+      ],
+      "popup": {
+        "text": "ANNIHILATOR SENTRY BOT",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_assaultron",
+      "label": "Spawn Assaultron Dominator",
+      "category": "Hurts",
+      "icon": "⚔️",
+      "desc": "An Assaultron Dominator, with its head laser. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001C246B {count}"
+      ],
+      "popup": {
+        "text": "ASSAULTRON DOMINATOR",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_yaoguai_albino",
+      "label": "Spawn Albino Yao Guai",
+      "category": "Hurts",
+      "icon": "🐻",
+      "desc": "An Albino Yao Guai (mutant bear). Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001437F4 {count}"
+      ],
+      "popup": {
+        "text": "ALBINO YAO GUAI",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_yaoguai_rabid",
+      "label": "Spawn Rabid Yao Guai",
+      "category": "Hurts",
+      "icon": "🐻",
+      "desc": "A Rabid Yao Guai (mutant bear). Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme 001437F5 {count}"
+      ],
+      "popup": {
+        "text": "RABID YAO GUAI",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "spawn_random_deathclaw",
+      "label": "Spawn Random Deathclaw",
+      "category": "Hurts",
+      "icon": "🎲",
+      "desc": "One of the seven deathclaw kinds, at random. Spawns right next to the streamer.",
+      "params": [
+        {
+          "id": "count",
+          "name": "How many",
+          "label": "enemies",
+          "default": 1,
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.placeatme {pick} {count}"
+      ],
+      "popup": {
+        "text": "RANDOM DEATHCLAW",
+        "tone": "bad"
+      },
+      "pick": [
+        "001423A7",
+        "001423A8",
+        "001423A9",
+        "001423AA",
+        "001423AB",
+        "001423AC",
+        "001423AD"
+      ]
+    },
+    {
+      "id": "nuke_small",
+      "label": "Nuke the player (Fat Man)",
+      "category": "Hurts",
+      "icon": "☢️",
+      "desc": "A Fat Man mini-nuke goes off right on the streamer.",
+      "params": [],
+      "commands": [
+        "player.placeatme 001A7FF2"
+      ],
+      "popup": {
+        "text": "NUKED",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "nuke_big",
+      "label": "Nuke the player (Liberty Prime)",
+      "category": "Hurts",
+      "icon": "💥",
+      "desc": "Liberty Prime's huge nuke goes off right on the streamer. Might flatten everything nearby.",
+      "params": [],
+      "commands": [
+        "player.placeatme 001D9C16"
+      ],
+      "popup": {
+        "text": "MEGA NUKE",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "freeze",
+      "label": "Freeze the player",
+      "category": "Hurts",
+      "icon": "🧊",
+      "desc": "The streamer can't move for this many seconds (they can still shoot). More gifts add more time.",
+      "params": [
+        {
+          "id": "seconds",
+          "name": "Time",
+          "label": "seconds",
+          "default": 10,
+          "min": 1,
+          "max": 300,
+          "step": 1
+        }
+      ],
+      "timed": {
+        "param": "seconds",
+        "key": "freeze",
+        "on": [
+          "player.setav speedmult 0",
+          "player.modav carryweight 1",
+          "player.modav carryweight -1"
+        ],
+        "off": [
+          "player.setav speedmult 100",
+          "player.modav carryweight 1",
+          "player.modav carryweight -1"
+        ]
+      },
+      "popup": {
+        "text": "FROZEN {seconds}s",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "remove_caps",
+      "label": "Remove caps",
+      "category": "Hurts",
+      "icon": "💸",
+      "desc": "Takes this many bottle caps from the streamer.",
+      "params": [
+        {
+          "id": "amount",
+          "name": "Amount",
+          "label": "caps",
+          "default": 100,
+          "min": 1,
+          "max": 1000000,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.removeitem 0000000F {amount}"
+      ],
+      "popup": {
+        "text": "-{amount} CAPS",
+        "tone": "bad"
+      }
+    },
+    {
+      "id": "invincible",
+      "label": "Invincible",
+      "category": "Helps",
+      "icon": "🛡️",
+      "desc": "The streamer can't be hurt for this many seconds (god mode). More gifts add more time.",
+      "params": [
+        {
+          "id": "seconds",
+          "name": "Time",
+          "label": "seconds",
+          "default": 30,
+          "min": 1,
+          "max": 600,
+          "step": 1
+        }
+      ],
+      "timed": {
+        "param": "seconds",
+        "key": "god",
+        "on": [
+          "tgm"
+        ],
+        "off": [
+          "tgm"
+        ]
+      },
+      "popup": {
+        "text": "INVINCIBLE {seconds}s",
+        "tone": "good"
+      }
+    },
+    {
+      "id": "random_gun",
+      "label": "Random gun",
+      "category": "Helps",
+      "icon": "🔫",
+      "desc": "Gives the streamer a random rifle or pistol with random mods (the game's own loot roll), plus a mixed stack of ammo.",
+      "params": [],
+      "pick": [
+        "000673A1",
+        "000673B2"
+      ],
+      "commands": [
+        "player.additem {pick} 1",
+        "player.additem 0001F276 60",
+        "player.additem 0001F66B 40",
+        "player.additem 0001F278 80",
+        "player.additem 0001F673 40",
+        "player.additem 0001F66A 60",
+        "player.additem 000C1897 80",
+        "player.additem 0001DBB7 60"
+      ],
+      "popup": {
+        "text": "RANDOM GUN",
+        "tone": "good"
+      }
+    },
+    {
+      "id": "random_big_gun",
+      "label": "Random big gun",
+      "category": "Helps",
+      "icon": "💣",
+      "desc": "Gives the streamer a Minigun, Gatling Laser, Fat Man or Missile Launcher (random mods), with ammo for it.",
+      "params": [],
+      "choices": [
+        [
+          "player.additem 00188A77 1",
+          "player.additem 0001F66C 500"
+        ],
+        [
+          "player.additem 00188A74 1",
+          "player.additem 00075FE4 2"
+        ],
+        [
+          "player.additem 001C6C0E 1",
+          "player.additem 000E6B2E 4"
+        ],
+        [
+          "player.additem 00188A78 1",
+          "player.additem 000CABA3 10"
+        ]
+      ],
+      "popup": {
+        "text": "BIG GUN",
+        "tone": "good"
+      }
+    },
+    {
+      "id": "add_caps",
+      "label": "Add caps",
+      "category": "Helps",
+      "icon": "💰",
+      "desc": "Gives the streamer this many bottle caps.",
+      "params": [
+        {
+          "id": "amount",
+          "name": "Amount",
+          "label": "caps",
+          "default": 100,
+          "min": 1,
+          "max": 1000000,
+          "step": 1
+        }
+      ],
+      "commands": [
+        "player.additem 0000000F {amount}"
+      ],
+      "popup": {
+        "text": "+{amount} CAPS",
+        "tone": "good"
+      }
+    }
+  ]
+}

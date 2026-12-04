@@ -1,0 +1,101 @@
+// "Console" games: games with a developer console that runs batch files (Fallout 4, Skyrim...).
+// No mod is installed. For each game action BlumMods writes the console lines to <game folder>\<bat>.txt,
+// then opens the console, types "bat <bat>", presses Enter and closes it (Carter, 2026-12-03).
+//
+// A console action in plugin.json looks like:
+//   { "id": "spawn_mythic", "params": [{ "id": "count", ... }],
+//     "commands": ["player.placeatme 001423AD {count}"] }
+// Optional:
+//   "pick": ["001423A7", "001423A8"]     -> {pick} is one of these at random
+//   "choices": [["line", "line"], ["line"]] -> one of these groups of lines, at random, runs after "commands"
+//   "timed": { "param": "seconds", "key": "god", "on": ["tgm"], "off": ["tgm"] }
+//       on runs once when the effect starts, off when the time is up; more gifts add more time.
+
+const SAFE_LINE = /^[\w .:{}+-]{1,160}$/;
+
+function clamp(v, min, max) { v = Number(v); if (!Number.isFinite(v)) v = min; return Math.min(max, Math.max(min, v)); }
+
+// The value of every param, clamped to its range, defaults filled in. Whole numbers only.
+function paramValues(act, params = {}) {
+  const out = {};
+  for (const p of act.params || []) out[p.id] = Math.round(clamp(params[p.id] ?? p.default, p.min ?? 0, p.max ?? 1e9));
+  return out;
+}
+
+// Fill {param} and {pick}; drop any line that isn't plain console text afterwards.
+function fill(lines, values, pick) {
+  return (lines || []).map((l) => String(l).replace(/\{(\w+)\}/g, (_, k) => (k === 'pick' ? pick : values[k] ?? ''))).filter((l) => SAFE_LINE.test(l) && !/[{}]/.test(l));
+}
+
+class ConsoleRunner {
+  // io: { write(lines) -> Promise, keys(seq) -> Promise, now() -> ms, setTimer(fn, ms) -> handle, clearTimer(h), random() -> 0..1, log(text, level) }
+  constructor(io) {
+    this.io = io;
+    this.pending = [];
+    this.busy = false;
+    this.timed = new Map(); // key -> { until, timer, off }
+  }
+
+  // Runs one game action. Returns a short description for the feed.
+  run(act, params) {
+    const v = paramValues(act, params);
+    const pick = act.pick && act.pick.length ? act.pick[Math.floor(this.io.random() * act.pick.length) % act.pick.length] : '';
+    if (act.timed) return this.runTimed(act, v, pick);
+    const group = act.choices && act.choices.length ? act.choices[Math.floor(this.io.random() * act.choices.length) % act.choices.length] : [];
+    const lines = fill([...(act.commands || []), ...group], v, pick);
+    if (!lines.length) return 'nothing to run';
+    this.queue(lines);
+    return lines.join(' ; ');
+  }
+
+  runTimed(act, v, pick) {
+    const t = act.timed;
+    const key = t.key || act.id;
+    const ms = clamp(v[t.param || 'seconds'], 1, 3600) * 1000;
+    const now = this.io.now();
+    const cur = this.timed.get(key);
+    if (cur) { // already on: add time
+      cur.until += ms;
+      this.io.clearTimer(cur.timer);
+      cur.timer = this.io.setTimer(() => this.endTimed(key), cur.until - now);
+      return `+${Math.round(ms / 1000)}s (${Math.round((cur.until - now) / 1000)}s left)`;
+    }
+    const off = fill(t.off, v, pick);
+    const entry = { until: now + ms, off, timer: null };
+    entry.timer = this.io.setTimer(() => this.endTimed(key), ms);
+    this.timed.set(key, entry);
+    this.queue(fill(t.on, v, pick));
+    return `on for ${Math.round(ms / 1000)}s`;
+  }
+
+  endTimed(key) {
+    const e = this.timed.get(key);
+    if (!e) return;
+    this.timed.delete(key);
+    this.queue(e.off);
+  }
+
+  // Ends every timed effect now (the game was closed or another game was picked).
+  clearTimed() { for (const [, e] of this.timed) this.io.clearTimer(e.timer); this.timed.clear(); }
+
+  queue(lines) {
+    if (!lines.length) return;
+    this.pending.push(...lines);
+    this.flush();
+  }
+
+  // Everything that arrived while the console was busy goes in the next single run.
+  async flush() {
+    if (this.busy || !this.pending.length) return;
+    this.busy = true;
+    try {
+      while (this.pending.length) {
+        const lines = this.pending.splice(0, 200);
+        try { await this.io.write(lines); await this.io.keys(lines); }
+        catch (e) { this.io.log(`Console run failed: ${e.message}`, 'warn'); }
+      }
+    } finally { this.busy = false; }
+  }
+}
+
+module.exports = { ConsoleRunner, paramValues, fill, SAFE_LINE };

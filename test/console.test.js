@@ -1,0 +1,81 @@
+// Console games (Fallout 4): lines are filled, batched into one console run, and timed effects end by themselves.
+const assert = require('assert');
+const path = require('path');
+const { ConsoleRunner, paramValues, fill } = require('../src/console');
+const modloader = require('../src/modloader');
+const fo4 = require('../plugins/fallout-4/plugin.json');
+
+function rig() {
+  let t = 0; const timers = []; const runs = [];
+  const io = {
+    write: async (lines) => { runs.push(lines.slice()); },
+    keys: async () => { await new Promise((r) => setImmediate(r)); },
+    now: () => t, random: () => 0.99,
+    setTimer: (fn, ms) => { const h = { fn, at: t + ms, live: true }; timers.push(h); return h; },
+    clearTimer: (h) => { if (h) h.live = false; },
+    log: () => {},
+  };
+  const advance = (ms) => { t += ms; for (const h of timers) if (h.live && h.at <= t) { h.live = false; h.fn(); } };
+  return { io, runs, advance };
+}
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const act = (id) => fo4.actions.find((a) => a.id === id);
+
+(async () => {
+  // params: defaults, clamping, whole numbers
+  assert.deepStrictEqual(paramValues(act('spawn_deathclaw_mythic'), {}), { count: 1 });
+  assert.deepStrictEqual(paramValues(act('spawn_deathclaw_mythic'), { count: 999 }), { count: 20 });
+  assert.deepStrictEqual(paramValues(act('add_caps'), { amount: 12.6 }), { amount: 13 });
+  // nothing unsafe survives filling
+  assert.deepStrictEqual(fill(['player.additem 0000000F {amount}', 'bad; quit', 'x {missing}'], { amount: 5 }, ''), ['player.additem 0000000F 5', 'x ']);
+
+  // a plain spawn
+  let r = rig(); let c = new ConsoleRunner(r.io);
+  c.run(act('spawn_deathclaw_mythic'), { count: 2 });
+  await settle();
+  assert.deepStrictEqual(r.runs, [['player.placeatme 001423AD 2']]);
+
+  // gifts arriving while the console is busy go in one run together
+  r = rig(); c = new ConsoleRunner(r.io);
+  c.run(act('add_caps'), { amount: 1 }); c.run(act('add_caps'), { amount: 2 }); c.run(act('nuke_small'), {});
+  await settle();
+  assert.deepStrictEqual(r.runs, [['player.additem 0000000F 1'], ['player.additem 0000000F 2', 'player.placeatme 001A7FF2']]);
+
+  // pick and choices
+  r = rig(); c = new ConsoleRunner(r.io);
+  c.run(act('spawn_random_deathclaw'), {});
+  c.run(act('random_big_gun'), {});
+  await settle();
+  const all = r.runs.flat();
+  assert.ok(all.includes('player.placeatme 001423AD 1'), 'random deathclaw uses the last pick with random 0.99');
+  assert.ok(all.includes('player.additem 00188A78 1') && all.includes('player.additem 000CABA3 10'), 'big gun comes with its ammo');
+
+  // invincible: on once, more gifts add time, off once at the end
+  r = rig(); c = new ConsoleRunner(r.io);
+  c.run(act('invincible'), { seconds: 10 });
+  r.advance(5000); c.run(act('invincible'), { seconds: 10 }); // 15 s left
+  await settle();
+  assert.deepStrictEqual(r.runs, [['tgm']]);
+  r.advance(14000); await settle();
+  assert.deepStrictEqual(r.runs, [['tgm']], 'still on after 19 s');
+  r.advance(1000); await settle();
+  assert.deepStrictEqual(r.runs, [['tgm'], ['tgm']], 'off at 20 s');
+  assert.strictEqual(c.timed.size, 0);
+
+  // freeze turns speed back to 100
+  r = rig(); c = new ConsoleRunner(r.io);
+  c.run(act('freeze'), { seconds: 3 }); await settle(); r.advance(3000); await settle();
+  assert.strictEqual(r.runs[0][0], 'player.setav speedmult 0');
+  assert.strictEqual(r.runs[1][0], 'player.setav speedmult 100');
+
+  // every Fallout 4 action fills to safe lines
+  r = rig(); c = new ConsoleRunner(r.io);
+  for (const a of fo4.actions) { if (!a.timed) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
+
+  // a console game needs no mod loader
+  const game = { exe: path.join('E:', 'SteamLibrary', 'steamapps', 'common', 'Fallout 4', 'Fallout4.exe'), engine: 'Other' };
+  const st = modloader.status(game, { games: [fo4] });
+  assert.deepStrictEqual(st, { kind: 'console', state: 'ready', plugin: '1.0.0', pluginLatest: '1.0.0', hasActions: true });
+
+  console.log('console tests passed');
+})().catch((e) => { console.error(e); process.exit(1); });

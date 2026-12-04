@@ -10,6 +10,7 @@ const { KeySender, KEY_CHOICES } = require('./keys');
 const { Updater } = require('./updater');
 const { toTikFinity } = require('./feed');
 const { Dispatcher } = require('./dispatch');
+const { ConsoleRunner, SAFE_LINE } = require('./console');
 const modloader = require('./modloader');
 const autoadd = require('./autoadd');
 const { ResetTimer } = require('./resettimer');
@@ -278,6 +279,15 @@ async function runAction(a, ev) {
       if (a.action === 'reset_timer') { await startResetTimer(a, ev); break; }
       if (a.action === 'save_from_reset') { resetTimer.save(ev.user?.nickname || ev.user?.uniqueId || 'Someone'); break; }
       const params = a.params || {};
+      const cg = data.games.find((x) => x.id === data.activeGameId);
+      const centry = cg && modloader.pluginFor(cg, pluginManifest);
+      if (centry?.type === 'console') {
+        const act = centry.actions.find((x) => x.id === a.action);
+        if (!act) { log(`${cg.name} has no action "${a.action}". Update BlumMods.`, 'warn'); break; }
+        const what = consoleRunnerFor(cg, centry).run(act, params);
+        log(`${cg.name}: ${act.label} (${ev.user?.nickname || ev.user?.uniqueId || 'test'}) → ${what}`);
+        break;
+      }
       const flat = Object.fromEntries(Object.entries(params).map(([k, v]) => ['p_' + k, Number(v) || 0]));
       broadcast(modWss, {
         type: 'command', command: a.action, params, ...flat,
@@ -301,6 +311,28 @@ async function runAction(a, ev) {
       await sleep(Math.min(60000, Number(a.ms) || 500));
       break;
   }
+}
+// ---------- console games (Fallout 4...): write the lines to a .txt, then "bat" it from the game's console ----------
+let consoleRunner = null, consoleGameId = null;
+function consoleRunnerFor(game, entry) {
+  if (consoleRunner && consoleGameId === game.id) return consoleRunner;
+  if (consoleRunner) consoleRunner.clearTimed();
+  consoleGameId = game.id;
+  const bat = entry.console?.bat || 'blum';
+  const conKey = entry.console?.key || '`';
+  const tap = async (k) => { await keys.press(k, 25); await sleep(20); };
+  consoleRunner = new ConsoleRunner({
+    write: async (lines) => fs.writeFileSync(path.join(path.dirname(game.exe), bat + '.txt'), lines.join('\r\n') + '\r\n'),
+    keys: async () => {
+      await tap(conKey); await sleep(250); // console opens
+      for (const ch of ('bat ' + bat).toUpperCase()) await tap(ch === ' ' ? 'Space' : ch);
+      await tap('Enter'); await sleep(350); // let the lines run
+      await tap(conKey); await sleep(150);
+    },
+    now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
+    random: Math.random, log,
+  });
+  return consoleRunner;
 }
 // Key-press jobs go one at a time; everything else starts at once (see dispatch.js).
 const dispatcher = new Dispatcher({
@@ -534,11 +566,21 @@ function copyToStore(file, sub) {
 const MANIFEST_FILE = () => path.join(app.getPath('userData'), 'plugins.json');
 let pluginManifest = { games: [] };
 function cleanManifest(m) {
-  const games = (Array.isArray(m?.games) ? m.games : []).slice(0, 200).filter((g) => g && /^[\w.-]+\.dll$/i.test(g.file || '') && /^[0-9a-f]{64}$/i.test(g.sha256 || '')).map((g) => ({
-    id: str(g.id, 60), name: str(g.name, 120), exe: (Array.isArray(g.exe) ? g.exe : []).slice(0, 10).map((e) => str(e, 120)), file: g.file, version: str(g.version, 20).replace(/[^\w.-]/g, ''), sha256: g.sha256.toLowerCase(),
+  // A plugin is either a DLL for the game's mod loader, or (type "console") a list of console lines: no download.
+  const isConsole = (g) => g && g.type === 'console';
+  const lines = (a, n = 20) => (Array.isArray(a) ? a : []).slice(0, n).map((l) => str(l, 160)).filter((l) => SAFE_LINE.test(l));
+  const games = (Array.isArray(m?.games) ? m.games : []).slice(0, 200).filter((g) => isConsole(g) || (g && /^[\w.-]+\.dll$/i.test(g.file || '') && /^[0-9a-f]{64}$/i.test(g.sha256 || ''))).map((g) => ({
+    id: str(g.id, 60), name: str(g.name, 120), exe: (Array.isArray(g.exe) ? g.exe : []).slice(0, 10).map((e) => str(e, 120)), version: str(g.version, 20).replace(/[^\w.-]/g, ''),
+    ...(isConsole(g)
+      ? { type: 'console', console: { bat: /^\w{1,20}$/.test(g.console?.bat || '') ? g.console.bat : 'blum', key: /^[`~\w]{1,10}$/.test(g.console?.key || '') ? g.console.key : '`' } }
+      : { file: g.file, sha256: g.sha256.toLowerCase() }),
     actions: (Array.isArray(g.actions) ? g.actions : []).slice(0, 300).filter((a) => a && /^[\w.-]{1,60}$/.test(a.id || '')).map((a) => ({
       id: a.id, label: str(a.label, 80) || a.id, category: str(a.category, 40), icon: str(a.icon, 8), desc: str(a.desc, 400),
       popup: a.popup && typeof a.popup.text === 'string' ? { text: str(a.popup.text, 80), tone: ['good', 'bad', 'multiplier'].includes(a.popup.tone) ? a.popup.tone : 'good' } : null,
+      ...(isConsole(g) ? {
+        commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
+        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off) } : null,
+      } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),
     })),
   }));
