@@ -9,6 +9,7 @@
 #include <winhttp.h>
 #include <ShlObj.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>

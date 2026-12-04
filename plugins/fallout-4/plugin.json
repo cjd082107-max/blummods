@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.2.0",
+  "version": "2.3.0",
   "actions": [
     {
       "id": "spawn_deathclaw_alpha",
@@ -580,6 +580,37 @@
       },
       "popup": {
         "text": "FROZEN {seconds}s",
+        "tone": "bad"
+      },
+      "commands": []
+    },
+    {
+      "id": "jail",
+      "label": "Jail",
+      "category": "Hurts",
+      "icon": "⛓️",
+      "desc": "Teleports the streamer into a cage in a hidden raider camp. The raiders hang around the fire and never attack. More gifts add time; when it ends he goes back to where he was.",
+      "params": [
+        {
+          "id": "seconds",
+          "name": "Seconds",
+          "label": "Seconds in jail",
+          "default": 30,
+          "min": 10,
+          "max": 600,
+          "step": 5
+        }
+      ],
+      "timed": {
+        "param": "seconds",
+        "key": "jail",
+        "label": "JAIL",
+        "event": "jail",
+        "on": [],
+        "off": []
+      },
+      "popup": {
+        "text": "JAILED {seconds}s",
         "tone": "bad"
       },
       "commands": []
@@ -1973,7 +2004,7 @@
       "label": "Give random modded gun",
       "category": "Helps",
       "icon": "💣",
-      "desc": "Puts a custom modded gun straight into his hands: Nuke Buckshot Pistol, Minigun Pistol, Boomstick Sniper, Spike Storm Shotgun, Death Ray Minigun, Death Ray Rifle, Cannonball Shotgun, Cryo Minigun, Rocket Revolver, Grenade Machine Gun, MIRV Pistol, Plasma Cannon Pistol.",
+      "desc": "Puts one of 27 custom modded guns straight into his hands: Nuke Buckshot Pistol, Minigun Pistol, Death Ray Minigun, Armageddon Minigun (fires nukes), Railgun Sniper, Frenzy Pistol, Liberty Bomb Launcher and more.",
       "params": [],
       "popup": {
         "text": "MODDED GUN",
@@ -2182,6 +2213,251 @@
             "damage": 90
           },
           "ammo": 8
+        },
+        {
+          "name": "Armageddon Minigun",
+          "weapon": "0001F669",
+          "mods": [
+            "00121D55",
+            "00188A05",
+            "001CC2AC"
+          ],
+          "tweak": {
+            "projectile": "000E6B2F",
+            "speed": 0.5
+          },
+          "ammo": 300
+        },
+        {
+          "name": "Railgun Sniper",
+          "weapon": "0004F46A",
+          "mods": [
+            "0004F46B",
+            "0004F46C",
+            "0004F46E",
+            "001483D2",
+            "0004F47F",
+            "00148415",
+            "001CC2AD",
+            "001E81AB"
+          ],
+          "tweak": {
+            "projectile": "000FE26A",
+            "damage": 150
+          },
+          "ammo": 40
+        },
+        {
+          "name": "Mortar Pistol",
+          "weapon": "00004822",
+          "mods": [
+            "00091FC4",
+            "001564FE",
+            "000231AB",
+            "0014B73F",
+            "000D2A94",
+            "00148409"
+          ],
+          "tweak": {
+            "projectile": "00122432"
+          },
+          "ammo": 40
+        },
+        {
+          "name": "Goo Gun",
+          "weapon": "000DF42E",
+          "mods": [
+            "00161D10",
+            "00178445",
+            "000A767E",
+            "001483D9",
+            "001483F8",
+            "002492AF",
+            "001F9B4D"
+          ],
+          "tweak": {
+            "projectile": "0010A33E"
+          },
+          "ammo": 120
+        },
+        {
+          "name": "Nuka Grenade Shotgun",
+          "weapon": "00092217",
+          "mods": [
+            "00149CA9",
+            "00149CA5",
+            "00149CA7",
+            "0019D22D",
+            "001F4955"
+          ],
+          "tweak": {
+            "projectile": "000E5751",
+            "projectiles": 4
+          },
+          "ammo": 20
+        },
+        {
+          "name": "Home Run Revolver",
+          "weapon": "0014831B",
+          "mods": [
+            "00148365",
+            "001651BF",
+            "001483BA",
+            "001483F2",
+            "002492B8",
+            "001CC2AD"
+          ],
+          "tweak": {
+            "projectile": "00107BD7"
+          },
+          "ammo": 40
+        },
+        {
+          "name": "Frenzy Pistol",
+          "weapon": "00004822",
+          "mods": [
+            "00091FC4",
+            "001564FE",
+            "000231AB",
+            "0014B73F",
+            "000D2A94",
+            "00148409",
+            "001F6AD4"
+          ],
+          "tweak": {
+            "projectile": "000E98E4"
+          },
+          "ammo": 30
+        },
+        {
+          "name": "EMP Rifle",
+          "weapon": "0000463F",
+          "mods": [
+            "001C6F4C",
+            "0018890B",
+            "00129DC0",
+            "0018896E",
+            "00129DC5",
+            "002492AE"
+          ],
+          "tweak": {
+            "projectile": "000FF220"
+          },
+          "ammo": 120
+        },
+        {
+          "name": "Freezer Shotgun",
+          "weapon": "0014831C",
+          "mods": [
+            "000A7678",
+            "00178446",
+            "001483C0",
+            "001483DC",
+            "001483FD",
+            "002492B0",
+            "001F5479"
+          ],
+          "tweak": {
+            "projectile": "0018C352",
+            "projectiles": 12
+          },
+          "ammo": 60
+        },
+        {
+          "name": "Alien Gatling",
+          "weapon": "000E27BC",
+          "mods": [
+            "00136452",
+            "00136453",
+            "00136455",
+            "001889E1",
+            "001CC2AC",
+            "001EC56D"
+          ],
+          "tweak": {
+            "projectile": "001025A9",
+            "speed": 2
+          },
+          "ammo": 4
+        },
+        {
+          "name": "Nuke Mine Layer",
+          "weapon": "000E942B",
+          "mods": [
+            "00111FFA",
+            "0016048E",
+            "0016048F",
+            "00102D59",
+            "0023A554"
+          ],
+          "tweak": {
+            "projectile": "0010A33F"
+          },
+          "ammo": 30
+        },
+        {
+          "name": "Liberty Bomb Launcher",
+          "weapon": "0003F6F8",
+          "mods": [
+            "00170374",
+            "00170377",
+            "000A2D77",
+            "001CC2AD"
+          ],
+          "tweak": {
+            "projectile": "0017FCE4"
+          },
+          "ammo": 10
+        },
+        {
+          "name": "Super Shotgun",
+          "weapon": "00092217",
+          "mods": [
+            "00149CA9",
+            "00149CA5",
+            "00149CA7",
+            "0019D22D",
+            "001F4955",
+            "001CC2AD",
+            "001E81AB"
+          ],
+          "tweak": {
+            "projectiles": 30,
+            "damage": 80
+          },
+          "ammo": 40
+        },
+        {
+          "name": "Gauss Minigun",
+          "weapon": "0001F669",
+          "mods": [
+            "00121D53",
+            "00188A05",
+            "001E73BD"
+          ],
+          "tweak": {
+            "projectile": "001CC149"
+          },
+          "ammo": 600
+        },
+        {
+          "name": "Flare Party Pistol",
+          "weapon": "00004822",
+          "mods": [
+            "0015FA2B",
+            "001564FE",
+            "000231AB",
+            "0014B73F",
+            "000D2A94",
+            "00148409",
+            "001E7173",
+            "001CC2AC"
+          ],
+          "tweak": {
+            "projectile": "001025AF",
+            "speed": 2
+          },
+          "ammo": 200
         }
       ]
     },

@@ -348,6 +348,7 @@ function consoleRunnerFor(game, entry) {
     consoleRunner = new ConsoleRunner({
       write: async (lines) => toMod({ type: 'lines', lines }),
       timer: (key, label, seconds) => { if (mods.size) broadcast(modWss, { type: 'timer', key, label, seconds }); },
+      event: (name, on) => toMod({ type: name, on: on ? 1 : 0 }),
       gun: (g) => toMod({ type: 'gun', weapon: g.weapon, mods: g.mods, ammo: g.ammo, name: g.name || '', tweak: g.tweak || null }),
       now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
       random: Math.random, log,
@@ -617,7 +618,7 @@ function cleanManifest(m) {
       popup: a.popup && typeof a.popup.text === 'string' ? { text: str(a.popup.text, 80), tone: ['good', 'bad', 'multiplier'].includes(a.popup.tone) ? a.popup.tone : 'good' } : null,
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
-        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off) } : null,
+        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off), event: /^[a-z_]{1,20}$/i.test(a.timed.event || '') ? a.timed.event : '' } : null,
         gun: cleanGun(a.gun), custom: cleanCustom(a.custom),
       } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),

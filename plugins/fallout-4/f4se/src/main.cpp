@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.2.0";
+	constexpr auto PLUGIN_VERSION = "2.3.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -409,6 +409,167 @@ namespace
 		});
 	}
 
+	// ---------- jail ----------
+	// Carter (2026-12-04): a jail event teleports him into a cage in "our own" raider camp. The raiders walk
+	// around and talk but never turn hostile; the app shows the countdown and ends it. The camp is built
+	// in zUnusedCave (CELL 0002B954), a finished cave Bethesda cut from the game: it has navmesh, no NPCs
+	// and no quests. Everything is spawned with silent console commands (Console::ExecuteCommand), found
+	// again by scanning the cave for new (FF...) references, moved into place, and deleted when he leaves.
+	// He returns to an XMarker placed where he stood.
+	constexpr std::uint32_t JAIL_CELL = 0x0002B954;
+	constexpr std::uint32_t JAIL_COC = 0x0002B977;     // COCMarkerHeading in the cave hall
+	constexpr std::uint32_t XMARKER = 0x0000003B;
+	constexpr std::uint32_t PLAYER_FACTION = 0x0001C21C;
+
+	struct Prop
+	{
+		std::uint32_t base;
+		float x, y, z, angle;
+	};
+	// The cave room spans about x 2290..3050, y 2400..3170, floor at z 113.
+	constexpr float CAGE_X = 2670, CAGE_Y = 2700, FLOOR_Z = 113;
+	const std::array<Prop, 9> JAIL_PROPS{ {
+		{ 0x001EDEF2, CAGE_X, CAGE_Y, FLOOR_Z, 0 },   // RaiderCampCage01, he stands inside
+		{ 0x00065585, 2470, 2560, FLOOR_Z, 0 },       // CampFireMed01_Off_Blocks
+		{ 0x001DA025, 2470, 2560, FLOOR_Z + 12, 0 },  // FXFireMed01 (the flames)
+		{ 0x0008ADF9, 2470, 2560, FLOOR_Z + 80, 0 },  // defaultLightFire01Flicker
+		{ 0x0002FBF9, 2880, 2540, FLOOR_Z, 90 },      // NpcBedGroundSleep01 (raiders can lie on it)
+		{ 0x0002FBF9, 2880, 2660, FLOOR_Z, 90 },
+		{ 0x000DB85C, 2470, 2700, FLOOR_Z, 90 },      // NpcBenchStoneSit01 by the fire
+		{ 0x002239CB, 2900, 3000, 81, 200 },          // Raider_Clutter01
+		{ 0x001EDEF5, 2330, 2800, FLOOR_Z, 90 },      // RaiderCampBarbedWire03
+	} };
+	struct Spot
+	{
+		std::uint32_t npc;  // levelled raider list
+		float x, y;
+	};
+	const std::array<Spot, 4> JAIL_RAIDERS{ {
+		{ 0x00022E48, 2470, 2860 },  // LCharRaider
+		{ 0x00022E48, 2880, 2860 },
+		{ 0x00022E48, 2560, 2470 },
+		{ 0x0007CE08, 2870, 2760 },  // LCharRaiderBoss
+	} };
+
+	std::mutex                 g_jailLock;
+	bool                       g_inJail = false;
+	std::uint32_t              g_returnMarker = 0;
+	std::vector<std::uint32_t> g_jailRefs;  // everything we spawned in the cave
+
+	void Console(const std::vector<std::string>& lines)  // game thread
+	{
+		for (const auto& l : lines) RE::Console::ExecuteCommand(l.c_str());
+		RE::Console::RunQueuedCommands();
+	}
+
+	// The newest reference we made (FF... form ID) in this cell that isn't known yet, optionally of one base form or any actor.
+	RE::TESObjectREFR* FindNew(RE::TESObjectCELL* cell, std::uint32_t base, bool anyActor, const std::vector<std::uint32_t>& known)
+	{
+		if (!cell) return nullptr;
+		RE::TESObjectREFR* best = nullptr;
+		cell->ForEachReference([&](RE::TESObjectREFR* ref) {
+			if (!ref || ref->GetFormID() < 0xFF000000 || ref->IsPlayer()) return RE::BSContainer::ForEachResult::kContinue;
+			if (std::find(known.begin(), known.end(), ref->GetFormID()) != known.end()) return RE::BSContainer::ForEachResult::kContinue;
+			const bool actor = ref->GetFormType() == RE::ENUM_FORM_ID::kACHR;
+			auto obj = ref->GetObjectReference();
+			if (anyActor ? actor : (obj && obj->GetFormID() == base)) {
+				if (!best || ref->GetFormID() > best->GetFormID()) best = ref;
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		return best;
+	}
+
+	std::vector<std::string> PlaceLines(std::uint32_t id, float x, float y, float z, float angle)
+	{
+		return {
+			std::format("{:08X}.setpos x {:.0f}", id, x), std::format("{:08X}.setpos y {:.0f}", id, y), std::format("{:08X}.setpos z {:.0f}", id, z),
+			std::format("{:08X}.setangle z {:.0f}", id, angle),
+			std::format("{:08X}.disable", id), std::format("{:08X}.enable", id),  // refresh collision after moving
+		};
+	}
+
+	void BuildCamp()  // game thread, once he is in the cave
+	{
+		auto player = RE::PlayerCharacter::GetSingleton();
+		auto cell = player ? player->GetParentCell() : nullptr;
+		std::scoped_lock l{ g_jailLock };
+		if (!g_inJail || !g_jailRefs.empty()) return;  // released already, or built already
+		if (!cell || cell->GetFormID() != JAIL_CELL) {
+			Say("Jail: he didn't arrive in the cave, sending him back");
+			if (g_returnMarker) Console({ std::format("player.moveto {:08X}", g_returnMarker) });
+			return;
+		}
+		for (const auto& p : JAIL_PROPS) {
+			Console({ std::format("player.placeatme {:08X} 1", p.base) });
+			if (auto ref = FindNew(cell, p.base, false, g_jailRefs)) {
+				g_jailRefs.push_back(ref->GetFormID());
+				Console(PlaceLines(ref->GetFormID(), p.x, p.y, p.z, p.angle));
+			} else {
+				REX::WARN("Jail: could not place {:08X}", p.base);
+			}
+		}
+		for (const auto& s : JAIL_RAIDERS) {
+			Console({ std::format("player.placeatme {:08X} 1", s.npc) });
+			if (auto ref = FindNew(cell, 0, true, g_jailRefs)) {
+				const auto id = ref->GetFormID();
+				g_jailRefs.push_back(id);
+				Console({
+					std::format("{:08X}.removefromallfactions", id),
+					std::format("{:08X}.addtofaction {:08X} 0", id, PLAYER_FACTION),
+					std::format("{:08X}.setav aggression 0", id),
+					std::format("{:08X}.setav confidence 0", id),
+					std::format("{:08X}.stopcombat", id),
+					std::format("{:08X}.setpos x {:.0f}", id, s.x), std::format("{:08X}.setpos y {:.0f}", id, s.y), std::format("{:08X}.setpos z {:.0f}", id, FLOOR_Z + 20),
+				});
+			}
+		}
+		// Him: in the middle of the cage, facing the fire.
+		Console({ std::format("player.setpos x {:.0f}", CAGE_X), std::format("player.setpos y {:.0f}", CAGE_Y), std::format("player.setpos z {:.0f}", FLOOR_Z + 20), "player.setangle z 240" });
+		Say(std::format("Jail: camp built ({} things)", g_jailRefs.size()));
+	}
+
+	void JailStart()
+	{
+		F4SE::GetTaskInterface()->AddTask([]() {
+			auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !player->GetParentCell()) return;
+			{
+				std::scoped_lock l{ g_jailLock };
+				if (g_inJail) return;
+				g_inJail = true;
+				g_jailRefs.clear();
+				g_returnMarker = 0;
+				Console({ std::format("player.placeatme {:08X} 1", XMARKER) });
+				if (auto marker = FindNew(player->GetParentCell(), XMARKER, false, {})) g_returnMarker = marker->GetFormID();
+			}
+			if (!g_returnMarker) REX::WARN("Jail: no return marker, he'll be sent back with the jail anyway");
+			Console({ std::format("player.moveto {:08X}", JAIL_COC) });
+			Say("Jail: off to the raider camp");
+		});
+		std::thread([]() {
+			std::this_thread::sleep_for(3500ms);  // the cave loads
+			F4SE::GetTaskInterface()->AddTask([]() { try { BuildCamp(); } catch (...) { REX::WARN("Jail: building the camp failed"); } });
+		}).detach();
+	}
+
+	void JailEnd()
+	{
+		F4SE::GetTaskInterface()->AddTask([]() {
+			std::scoped_lock l{ g_jailLock };
+			if (!g_inJail) return;
+			g_inJail = false;
+			std::vector<std::string> lines;
+			if (g_returnMarker) lines.push_back(std::format("player.moveto {:08X}", g_returnMarker));
+			for (auto id : g_jailRefs) { lines.push_back(std::format("{:08X}.disable", id)); lines.push_back(std::format("{:08X}.markfordelete", id)); }
+			if (g_returnMarker) { lines.push_back(std::format("{:08X}.disable", g_returnMarker)); lines.push_back(std::format("{:08X}.markfordelete", g_returnMarker)); }
+			Console(lines);
+			Say(std::format("Jail: released, cleaned up {} things", g_jailRefs.size()));
+			g_jailRefs.clear();
+			g_returnMarker = 0;
+		});
+	}
+
 	// ---------- the HUD countdown ----------
 	struct Timer
 	{
@@ -540,6 +701,8 @@ namespace
 			auto name = GetString(json, "name");
 			if (name.size() > 40) name.resize(40);
 			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), (int)GetNumber(json, "ammo", 60), name, t);
+		} else if (type == "jail") {
+			if (GetNumber(json, "on", 0) > 0) JailStart(); else JailEnd();
 		} else if (type == "timer") {
 			auto key = GetString(json, "key");
 			auto label = GetString(json, "label");

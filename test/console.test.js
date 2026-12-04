@@ -63,6 +63,16 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   // the game is told to show, extend and remove the countdown
   assert.deepStrictEqual(r.shown, [['god', 'INVINCIBILITY', 10], ['god', 'INVINCIBILITY', 15], ['god', 'INVINCIBILITY', 0]]);
 
+  // jail: the mod is told on once, more gifts add time, off once at the end, with the JAIL countdown
+  r = rig(); const ev = []; r.io.event = (n, on) => ev.push([n, on]); c = new ConsoleRunner(r.io);
+  c.run(act('jail'), { seconds: 20 }); r.advance(10000); c.run(act('jail'), { seconds: 20 }); await settle();
+  assert.deepStrictEqual(ev, [['jail', true]]);
+  r.advance(29000); await settle(); assert.deepStrictEqual(ev, [['jail', true]], 'still jailed at 39 s');
+  r.advance(1000); await settle(); assert.deepStrictEqual(ev, [['jail', true], ['jail', false]]);
+  assert.deepStrictEqual(r.shown, [['jail', 'JAIL', 20], ['jail', 'JAIL', 30], ['jail', 'JAIL', 0]]);
+  assert.strictEqual(r.runs.length, 0, 'nothing typed');
+  assert.ok(act('random_big_gun').custom.length >= 25);
+
   // freeze turns speed back to 100
   r = rig(); c = new ConsoleRunner(r.io);
   c.run(act('freeze'), { seconds: 3 }); await settle(); r.advance(3000); await settle();

@@ -9,6 +9,7 @@
 //   "pick": ["001423A7", "001423A8"]     -> {pick} is one of these at random
 //   "choices": [["line", "line"], ["line"]] -> one of these groups of lines, at random, runs after "commands"
 //   "timed": { "param": "seconds", "key": "god", "label": "INVINCIBILITY", "on": ["tgm"], "off": ["tgm"] }
+//       optional "event": "jail" -> io.event("jail", true) at the start and io.event("jail", false) at the end
 //       io.timer(key, label, seconds) is told when it starts, gets more time, and ends (seconds 0), so the game
 //       can show a countdown (Carter, 2026-12-04: every timed event gets an on-screen timer).
 //       on runs once when the effect starts, off when the time is up; more gifts add more time.
@@ -89,10 +90,11 @@ class ConsoleRunner {
     }
     const off = fill(t.off, v, pick);
     const label = String(t.label || act.label || key).toUpperCase();
-    const entry = { until: now + ms, off, timer: null, label };
+    const entry = { until: now + ms, off, timer: null, label, event: t.event || '' };
     entry.timer = this.io.setTimer(() => this.endTimed(key), ms);
     this.timed.set(key, entry);
     this.queue(fill(t.on, v, pick));
+    this.tellEvent(entry.event, true);
     this.tellTimer(key, label, ms / 1000);
     return `on for ${Math.round(ms / 1000)}s`;
   }
@@ -102,8 +104,12 @@ class ConsoleRunner {
     if (!e) return;
     this.timed.delete(key);
     this.queue(e.off);
+    this.tellEvent(e.event, false);
     this.tellTimer(key, e.label, 0);
   }
+
+  // A timed effect the mod runs itself ("event": "jail"): told on at the start, off at the end.
+  tellEvent(name, on) { if (!name) return; try { if (this.io.event) this.io.event(name, on); } catch (e) { this.io.log(`${name} failed: ${e.message}`, 'warn'); } }
 
   tellTimer(key, label, seconds) { try { if (this.io.timer) this.io.timer(key, label, Math.max(0, Math.round(seconds))); } catch { /* the display is optional */ } }
 
