@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.1.0",
+  "version": "2.1.1",
   "actions": [
     {
       "id": "spawn_deathclaw_alpha",
@@ -648,7 +648,7 @@
       "label": "Give random gun",
       "category": "Helps",
       "icon": "🔫",
-      "desc": "Gives the streamer a random gun with one random part from every section (scope, muzzle, barrel, grip/stock, magazine, receiver), taken from ANY gun and forced on, plus ammo for whatever it ends up firing.",
+      "desc": "Puts a random gun straight into the streamer's hands (his old gun goes back in his inventory), with one random part from every section (scope, muzzle, barrel, grip/stock, magazine, receiver) taken from ANY gun and forced on, plus ammo for whatever it ends up firing.",
       "params": [],
       "pick": [
         "000673A1",

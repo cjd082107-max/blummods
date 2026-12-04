@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.1.0";
+	constexpr auto PLUGIN_VERSION = "2.1.1";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -267,7 +267,33 @@ namespace
 			if (ammo && ammoCount > 0) {
 				player->AddObjectToContainer(ammo, nullptr, AmmoAmount(ammo->GetFormID(), ammoCount), nullptr, RE::ITEM_REMOVE_REASON::kNone);
 			}
-			Say(std::format("Random gun {:08X} with {} forced part(s), ammo {:08X}", weaponId, added, ammo ? ammo->GetFormID() : 0));
+			// Carter (2026-12-04): the new gun replaces the one in his hands. Find the exact stack we just added
+			// (same ExtraDataList; else the newest stack of that gun) and equip it. The old gun stays in his inventory.
+			bool equipped = false;
+			std::uint32_t stackID = 0;
+			RE::TBO_InstanceData* stackInstance = nullptr;
+			bool found = false;
+			if (player->inventoryList) {
+				RE::BSAutoReadLock l{ player->inventoryList->rwLock };
+				for (auto& item : player->inventoryList->data) {
+					if (item.object != weapon) continue;
+					std::uint32_t id = 0, last = 0;
+					for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get(), ++id) {
+						last = id;
+						if (stack->extra.get() == extra.get()) { stackID = id; found = true; break; }
+					}
+					if (!found) stackID = last;
+					stackInstance = item.GetInstanceData(stackID);
+					found = true;
+					break;
+				}
+			}
+			if (found) {
+				if (auto equip = RE::ActorEquipManager::GetSingleton()) {
+					equipped = equip->EquipObject(player, RE::BGSObjectInstance(weapon, stackInstance), stackID, 1, nullptr, false, true, true, true, false);
+				}
+			}
+			Say(std::format("Random gun {:08X} with {} forced part(s), ammo {:08X}, {}", weaponId, added, ammo ? ammo->GetFormID() : 0, equipped ? "equipped" : "NOT equipped"));
 		});
 	}
 

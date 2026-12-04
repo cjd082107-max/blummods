@@ -89,7 +89,7 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   assert.ok(r.runs.flat().some((l) => l.startsWith('player.additem 000673')));
 
   // Fallout 4 runs through its F4SE mod
-  const game = { exe: path.join('E:', 'SteamLibrary', 'steamapps', 'common', 'Fallout 4', 'Fallout4.exe'), engine: 'Other' };
+  const game = { exe: path.join(require('os').tmpdir(), 'blummods-no-f4se', 'Fallout4.exe'), engine: 'Other' }; // a folder without F4SE
   // an F4SE game without F4SE installed asks for it
   const st = modloader.status(game, { games: [fo4] });
   assert.strictEqual(st.kind, 'f4se'); assert.strictEqual(st.state, 'none'); assert.strictEqual(st.f4se, false); assert.strictEqual(st.pluginLatest, fo4.version);
