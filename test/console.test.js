@@ -114,7 +114,8 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   r.advance(6000); await settle();
   assert.deepStrictEqual(speeds(r.runs), ['player.setav speedmult 0', 'player.setav speedmult 100']);
   // the jail is built where he stands: no teleport
-  assert.ok(!/teleport/i.test(act('jail').desc));
+  assert.ok(!/teleport|raider/i.test(act('jail').desc) && /cage right where he stands/.test(act('jail').desc));
+  assert.deepStrictEqual([act('jail').timed.group, act('jail').timed.shared, act('invincible').timed.group, act('invincible').timed.shared], ['god', true, 'god', true]);
 
   // god mode is shared by Jail and Invincible: one tgm when the first starts, one when the last ends
   const tgms = (runs) => runs.flat().filter((l) => l === 'tgm').length;

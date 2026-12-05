@@ -71,4 +71,9 @@ jobs:
       - name: Publish
         run: |
           gh release view plugins >/dev/null 2>&1 || gh release create plugins --prerelease --target "$GITHUB_SHA" --title "Game plugins" --notes "In-game plugins for BlumMods. The app downloads these by itself."
-          gh release upload plugins dist/plugins/* --clobber
+          # DLLs first, plugins.json last: the app never sees a list that points at a DLL not uploaded yet.
+          # --clobber deletes the old file before uploading, so each upload is retried (2026-12-04: one failed
+          # upload left the release without plugins.json, and the app kept an old Fallout 4 plugin).
+          up() { for i in 1 2 3 4 5; do gh release upload plugins "$@" --clobber && return 0; echo "upload failed, retry $i"; sleep $((i * 5)); done; return 1; }
+          for f in dist/plugins/*; do [ "$(basename "$f")" = plugins.json ] || up "$f"; done
+          up dist/plugins/plugins.json

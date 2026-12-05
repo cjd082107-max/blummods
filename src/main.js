@@ -656,13 +656,33 @@ function migrateAliases() {
   if (changed) { try { save(); } catch { /* next time */ } }
 }
 const modStatuses = () => Object.fromEntries(data.games.map((g) => [g.id, modloader.status(g, pluginManifest)]));
+// Fetches the newest plugin list. Returns true when it got one. 2026-12-04: a failed refresh used to be silent,
+// so Carter's game kept the old Fallout 4 plugin (2.4.0) and nobody could tell why. Now each try has a time
+// limit, it tries 3 times, and a failure is logged (once per kind of error, so it doesn't flood the feed).
+let lastManifestError = '';
 async function refreshManifest() {
-  try {
-    const res = await net.fetch(modloader.PLUGINS_BASE + 'plugins.json', { cache: 'no-store' });
-    if (!res.ok) throw new Error(String(res.status));
-    const m = await res.json();
-    if (Array.isArray(m.games)) { pluginManifest = cleanManifest(m); fs.writeFileSync(MANIFEST_FILE(), JSON.stringify(m)); migrateAliases(); send('plugins', { manifest: pluginManifest, statuses: modStatuses() }); }
-  } catch { /* offline: keep the saved list */ }
+  let why = '';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await net.fetch(modloader.PLUGINS_BASE + 'plugins.json?t=' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(res.status === 404 ? 'the plugin list is being republished (404)' : `HTTP ${res.status}`);
+      const m = await res.json();
+      if (!Array.isArray(m?.games)) throw new Error('the plugin list looks wrong');
+      pluginManifest = cleanManifest(m);
+      fs.writeFileSync(MANIFEST_FILE(), JSON.stringify(m));
+      try { migrateAliases(); } catch (e) { log(`Couldn't move old triggers to merged actions (${e.message})`, 'warn'); }
+      send('plugins', { manifest: pluginManifest, statuses: modStatuses() });
+      if (lastManifestError) log('Got the newest game plugin list again', 'good');
+      lastManifestError = '';
+      return true;
+    } catch (e) {
+      why = e?.name === 'TimeoutError' ? 'timed out' : e?.message || String(e);
+      if (attempt < 3) await sleep(attempt * 2000);
+    }
+  }
+  if (why !== lastManifestError) log(`Couldn't get the newest game plugin list (${why}). Using the saved one; trying again later.`, 'warn');
+  lastManifestError = why;
+  return false;
 }
 // Put the newest plugin into every game that has the mod loader and a plugin available.
 async function syncPlugins() {
@@ -849,12 +869,21 @@ function wireIpc() {
     if (!g) return false;
     if (!fs.existsSync(g.exe) || !fs.statSync(g.exe).isFile()) { log(`Can't find ${g.name} at ${g.exe}. Edit the game and pick its file again.`, 'bad'); return false; }
     data.activeGameId = id; save();
-    await refreshManifest(); // pick up mod updates published since BlumMods started (it used to need an app restart)
+    const fresh = await refreshManifest(); // pick up mod updates published since BlumMods started (it used to need an app restart)
     await syncPlugins();
     const appId = /\.exe$/i.test(g.exe) ? steamAppId(g.exe) : '';
+    const st = modloader.status(g, pluginManifest);
+    const modded = st.hasActions && st.state !== 'none' && st.state !== 'unsupported' && st.kind !== 'console';
+    if (modded) log(`${g.name}: BlumMods plugin installed v${st.plugin || 'none'}, newest v${st.pluginLatest}${fresh ? '' : ' (saved list, the newest may be missing)'}`);
     if (/\.exe$/i.test(g.exe) && await isRunning(g.exe)) {
-      log(`${g.name} is already running, so it wasn't started again. Its triggers are active.`, 'good');
+      if (modded && st.plugin !== st.pluginLatest) log(`${g.name} is running with the old BlumMods plugin v${st.plugin || 'none'}. Close the game and press Launch again to get v${st.pluginLatest}.`, 'warn');
+      else log(`${g.name} is already running, so it wasn't started again. Its triggers are active.`, 'good');
       return true;
+    }
+    // A newer plugin is published but couldn't be installed: don't start the game with the old one.
+    if (modded && st.plugin !== st.pluginLatest) {
+      log(`${g.name} wasn't started: its BlumMods plugin v${st.pluginLatest} couldn't be installed (it still has v${st.plugin || 'none'}). See the line above for why, fix it, then press Launch again.`, 'bad');
+      return false;
     }
     const f4seLoader = modloader.pluginFor(g, pluginManifest)?.type === 'f4se' ? path.join(path.dirname(g.exe), 'f4se_loader.exe') : '';
     if (f4seLoader && fs.existsSync(f4seLoader)) {
@@ -925,6 +954,8 @@ app.whenReady().then(() => {
   startFeed();
   initUpdater();
   setTimeout(refreshPlugins, 3000);
+  // Keep the plugin list fresh while BlumMods stays open (a failed refresh tries again here; Launch installs).
+  setInterval(() => { if (!process.env.BLUM_NO_SYNC) refreshManifest().catch(() => {}); }, 10 * 60 * 1000);
   if (!giftCatalog.length || giftsAreStale()) setTimeout(() => fetchGiftsDirect().then((n) => log(`Loaded ${n} gifts from TikTok`)).catch(() => {}), 2500);
 });
 app.on('window-all-closed', () => {

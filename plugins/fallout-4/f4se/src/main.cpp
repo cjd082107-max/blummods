@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.3";
+	constexpr auto PLUGIN_VERSION = "2.4.4";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -505,43 +505,20 @@ namespace
 	}
 
 	// ---------- jail ----------
-	// Carter (2026-12-04): a jail event locks him in a cage in a little raider camp; the raiders hang around and
-	// never turn hostile; the app shows the countdown and ends it.
-	//
-	// 2.4.2: the jail is built AROUND HIM, where he stands. 2.3.0-2.4.1 teleported him to zUnusedCave (a cave
-	// Bethesda cut from the game) and built the camp there 3.5 s later. In Carter's game (2026-12-04) the cave
-	// was still loading after 3.5 s, so the "he didn't arrive, send him back" step ran during the loading screen
-	// (on the loading thread) and moved him in the middle of the load. He landed back where he was, but nothing
-	// spawned any more after that, and the jail stayed "on" for good (a failed jail never reset itself), so a
-	// second jail did nothing. Now there is no teleport and no loading screen at all, every step runs only when
-	// no loading screen is up, and a jail that can't be built resets itself.
-	constexpr std::uint32_t PLAYER_FACTION = 0x0001C21C;
-
-	struct Prop
-	{
-		std::uint32_t base;
-		float dx, dy, dz, angle;  // offset from where he stands
-	};
-	const std::array<Prop, 6> JAIL_PROPS{ {
-		{ 0x001EDEF2, 0, 0, 0, 0 },          // RaiderCampCage01, around him
-		{ 0x00065585, -230, 150, 0, 0 },     // CampFireMed01_Off_Blocks
-		{ 0x001DA025, -230, 150, 12, 0 },    // FXFireMed01 (the flames)
-		{ 0x0008ADF9, -230, 150, 80, 0 },    // defaultLightFire01Flicker
-		{ 0x000DB85C, -230, 300, 0, 90 },    // NpcBenchStoneSit01 by the fire
-		{ 0x002239CB, 260, 260, 0, 200 },    // Raider_Clutter01
-	} };
-	struct Spot
-	{
-		std::uint32_t npc;  // levelled raider list
-		float dx, dy;
-	};
-	const std::array<Spot, 4> JAIL_RAIDERS{ {
-		{ 0x00022E48, -330, -40 },  // LCharRaider
-		{ 0x00022E48, 280, 120 },
-		{ 0x00022E48, 40, -320 },
-		{ 0x0007CE08, 300, -200 },  // LCharRaiderBoss
-	} };
-	constexpr float JAIL_HOLD = 160.0f;  // if he gets further than this from the cage centre, he is put back
+	// Carter (2026-12-04, 2.4.4): "just trap me in a cage at the location I'm standing at, and make me invincible
+	// while in jail, so entities can't aggro me". So the jail is ONE cage built around him where he stands: no
+	// teleport (2.3.0-2.4.1 teleported him to a cut cave, and moving him during that loading screen broke the game),
+	// no raider camp, no NPCs.
+	//   - God mode: the app's timed lines (jail and Invincible share one god-mode switch, see console.js).
+	//   - Nothing aggroes him: AI detection is switched off (tdetect) while jailed and anything fighting him
+	//     stops. tdetect is a toggle, so we remember whether WE switched it, and switch it back exactly once:
+	//     when the jail ends, or after a save load when he is no longer jailed. Never left on after the jail.
+	//   - No way out: fast travel off; every second he is put back in the cage; after a save load the cage is
+	//     built again if the app still has him jailed. Waiting doesn't help: the jail runs on real time.
+	//   - Every step runs only when no loading screen is up (WhenReady), and a cage that can't be built doesn't
+	//     leave the jail stuck "on".
+	constexpr std::uint32_t JAIL_CAGE = 0x001EDEF2;   // RaiderCampCage01
+	constexpr float         JAIL_HOLD = 120.0f;       // further than this from the cage centre: put back
 
 	// Touched only by game tasks; the lock is just a guard.
 	std::mutex                 g_jailLock;
@@ -549,7 +526,7 @@ namespace
 	RE::NiPoint3               g_jailCenter;
 	std::uint32_t              g_jailCell = 0;          // interior cell's form ID, 0 outside
 	const void*                g_jailWorld = nullptr;   // outside: the worldspace
-	std::vector<std::uint32_t> g_jailRefs;              // everything we spawned
+	std::vector<std::uint32_t> g_jailRefs;              // everything we spawned (the cage)
 	std::vector<std::uint32_t> g_jailBases;             // and what each one is (its base form)
 
 	void Console(const std::vector<std::string>& lines)  // game thread, our own trusted lines
@@ -597,17 +574,13 @@ namespace
 		};
 	}
 
-	// 2.4.3 (Carter): no way out until the timer runs out. Fast travel is switched off while jailed. Every second
-	// he is checked: if he got out of the cage he is put straight back (setpos when close, moveto the cage when he
-	// is far away or went through a door / fast travel). Waiting or sleeping doesn't help: the jail runs on real
-	// time in the app, and there is no bed in the cage. Loading a save doesn't help either: the app's jail is still
-	// on (g_jailWanted), so the cage is built again around him after the load. God mode while jailed is run by the
-	// app (the jail's timed "on"/"off" lines share the god-mode group with Invincible).
+
 	std::atomic<bool> g_jailWanted{ false };  // the app says he is jailed (on until the app says off)
 	std::uint32_t     g_jailCage = 0;         // the cage reference (pulled back to it)
 	std::chrono::steady_clock::time_point g_jailLastPull{}, g_jailLastBuild{};
-	bool              g_fastTravelOff = false;  // we switched fast travel off (and must switch it back on)
+	bool              g_fastTravelOff = false;      // we switched fast travel off (and must switch it back on)
 	bool              g_fastTravelEverOff = false;  // ...at some point this session (a save made in jail stores it off)
+	bool              g_detectOff = false;          // we toggled AI detection off with tdetect (toggle it back once)
 
 	// Refs from before a save load: only touched again if the ID still holds the same kind of object.
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> g_jailOrphans;  // ref id, base id
@@ -628,6 +601,28 @@ namespace
 		g_jailOrphans.clear();
 	}
 
+	// Anything fighting him stops (tdetect keeps new fights from starting).
+	void CalmEnemies()  // game task
+	{
+		auto player = RE::PlayerCharacter::GetSingleton();
+		auto lists = RE::ProcessLists::GetSingleton();
+		if (!player || !lists) return;
+		int calmed = 0;
+		for (auto& handle : lists->highActorHandles) {
+			auto actor = handle.get();
+			if (!actor || actor.get() == player || !actor->IsInCombat()) continue;
+			auto target = actor->currentCombatTarget.get();
+			if (target && target.get() == player) { actor->StopCombat(); ++calmed; }
+		}
+		if (calmed) REX::INFO("Jail: {} enemy(s) stopped fighting him", calmed);
+	}
+
+	void SetDetection(bool on)  // caller holds g_jailLock; tdetect toggles, so only when it changes
+	{
+		if (!on && !g_detectOff) { Console({ "tdetect" }); g_detectOff = true; }
+		else if (on && g_detectOff) { Console({ "tdetect" }); g_detectOff = false; }
+	}
+
 	void JailBuild()  // game task, caller holds g_jailLock
 	{
 		auto player = RE::PlayerCharacter::GetSingleton();
@@ -635,53 +630,29 @@ namespace
 		if (!cell || g_inJail || !g_jailWanted) return;
 		g_jailLastBuild = std::chrono::steady_clock::now();
 		CleanOrphans();
-		g_inJail = true;
 		g_jailRefs.clear();
 		g_jailBases.clear();
 		g_jailCage = 0;
 		const auto c = player->GetPosition();
+		const auto id = PlaceNew(cell, JAIL_CAGE, false);
+		if (!id) {
+			Say("Jail: couldn't build the cage here, will try again in 30 s");
+			return;  // not jailed: JailHold tries again
+		}
+		g_inJail = true;
+		g_jailCage = id;
+		g_jailRefs.push_back(id);
+		g_jailBases.push_back(JAIL_CAGE);
 		g_jailCenter = c;
 		g_jailCell = cell->IsInterior() ? cell->GetFormID() : 0;
 		g_jailWorld = cell->IsInterior() ? nullptr : static_cast<const void*>(cell->worldSpace);
-
-		int missing = 0;
-		for (const auto& p : JAIL_PROPS) {
-			if (auto id = PlaceNew(cell, p.base, false)) {
-				g_jailRefs.push_back(id);
-				g_jailBases.push_back(p.base);
-				if (p.base == JAIL_PROPS[0].base && !g_jailCage) g_jailCage = id;
-				Console(PlaceLines(id, c.x + p.dx, c.y + p.dy, c.z + p.dz, p.angle));
-			} else {
-				++missing;
-				REX::WARN("Jail: could not place {:08X}", p.base);
-			}
-		}
-		for (const auto& s : JAIL_RAIDERS) {
-			if (auto id = PlaceNew(cell, s.npc, true)) {
-				g_jailRefs.push_back(id);
-				g_jailBases.push_back(BaseOf(id));
-				Console({
-					std::format("{:08X}.removefromallfactions", id),
-					std::format("{:08X}.addtofaction {:08X} 0", id, PLAYER_FACTION),
-					std::format("{:08X}.setav aggression 0", id),
-					std::format("{:08X}.setav confidence 0", id),
-					std::format("{:08X}.stopcombat", id),
-					std::format("{:08X}.setpos x {:.0f}", id, c.x + s.dx), std::format("{:08X}.setpos y {:.0f}", id, s.dy + c.y), std::format("{:08X}.setpos z {:.0f}", id, c.z + 40),
-				});
-			} else {
-				++missing;
-				REX::WARN("Jail: could not place raider {:08X}", s.npc);
-			}
-		}
-		if (g_jailRefs.empty()) {
-			g_inJail = false;  // nothing could be built: don't stay "jailed"; TimerLoop tries again in 30 s
-			Say("Jail: couldn't build the cage here, will try again");
-			return;
-		}
-		Console({ "EnableFastTravel 0" });
+		Console(PlaceLines(id, c.x, c.y, c.z, 0));
+		Console({ std::format("player.setpos x {:.0f}", c.x), std::format("player.setpos y {:.0f}", c.y), std::format("player.setpos z {:.0f}", c.z + 10), "EnableFastTravel 0" });
 		g_fastTravelOff = true;
 		g_fastTravelEverOff = true;
-		Say(std::format("Jail: cage built around him ({} things{})", g_jailRefs.size(), missing ? std::format(", {} missing", missing) : ""));
+		SetDetection(false);
+		CalmEnemies();
+		Say("Jail: cage built around him");
 	}
 
 	void JailStart()
@@ -694,7 +665,7 @@ namespace
 	}
 
 	// Every second while the app says he is jailed: builds the cage if it isn't there (after a save load, or a
-	// failed try 30 s ago), and puts him back in it if he got out.
+	// failed try 30 s ago), keeps enemies off him, and puts him back in the cage if he got out.
 	void JailHold()
 	{
 		WhenReady("Jail hold", []() {
@@ -707,6 +678,7 @@ namespace
 				if (now - g_jailLastBuild > 30s) JailBuild();
 				return;
 			}
+			CalmEnemies();
 			const bool samePlace = cell->IsInterior() ? cell->GetFormID() == g_jailCell : (g_jailCell == 0 && static_cast<const void*>(cell->worldSpace) == g_jailWorld);
 			const auto p = player->GetPosition();
 			const float dx = p.x - g_jailCenter.x, dy = p.y - g_jailCenter.y, dz = p.z - g_jailCenter.z;
@@ -725,6 +697,13 @@ namespace
 		}, -1);
 	}
 
+	// Undo everything the jail switched (fast travel, detection). Safe to call when nothing is switched.
+	void JailRestore()  // caller holds g_jailLock
+	{
+		if (g_fastTravelOff) { Console({ "EnableFastTravel 1" }); g_fastTravelOff = false; }
+		SetDetection(true);
+	}
+
 	void JailEnd()
 	{
 		g_jailWanted = false;
@@ -733,22 +712,22 @@ namespace
 			std::scoped_lock l{ g_jailLock };
 			if (g_jailWanted) return;  // jailed again meanwhile
 			CleanOrphans();
-			if (g_fastTravelOff) { Console({ "EnableFastTravel 1" }); g_fastTravelOff = false; }
+			JailRestore();
 			if (!g_inJail) return;
 			g_inJail = false;
 			std::vector<std::string> lines;
 			for (auto id : g_jailRefs) { lines.push_back(std::format("{:08X}.disable", id)); lines.push_back(std::format("{:08X}.markfordelete", id)); }
 			Console(lines);
-			Say(std::format("Jail: released, cleaned up {} things", g_jailRefs.size()));
+			Say("Jail: released, cage removed");
 			g_jailRefs.clear();
 			g_jailBases.clear();
 			g_jailCage = 0;
 		}, 2400);
 	}
 
-	// A save is being loaded. The camp's references may or may not exist in the loaded game, and their IDs may
-	// mean other things there, so they are kept as "orphans" and only removed if the same ID still holds the same
-	// object. If the app still has him jailed, JailHold builds a new cage after the load.
+	// A save is being loaded (no console now: a loading screen is starting). The cage may or may not exist in the
+	// loaded game, and its ID may mean something else there, so it is kept as an "orphan" and only removed if the
+	// same ID still holds a cage. tdetect and fast travel are put right after the load (JailAfterLoad).
 	void JailForget()
 	{
 		std::scoped_lock l{ g_jailLock };
@@ -758,6 +737,19 @@ namespace
 		g_jailBases.clear();
 		g_jailCage = 0;
 		g_jailLastBuild = {};
+	}
+
+	// After a load: still jailed -> JailHold builds the cage again. Not jailed -> switch back anything the jail
+	// switched (tdetect lives for the whole session, and a save made in jail stores fast travel off).
+	void JailAfterLoad()
+	{
+		WhenReady("Jail after load", []() {
+			std::scoped_lock l{ g_jailLock };
+			if (g_jailWanted) return;
+			CleanOrphans();
+			if (g_fastTravelEverOff) g_fastTravelOff = true;  // so JailRestore switches it on
+			JailRestore();
+		}, 2400);
 	}
 
 	// ---------- the HUD countdown ----------
@@ -1007,11 +999,7 @@ namespace
 		}
 		if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
 			g_inGame = true;
-			// A save made while jailed has fast travel switched off in it: switch it back on unless he is jailed now.
-			WhenReady("Fast travel", []() {
-				std::scoped_lock l{ g_jailLock };
-				if (g_fastTravelEverOff && !g_jailWanted) { Console({ "EnableFastTravel 1" }); g_fastTravelOff = false; }
-			});
+			JailAfterLoad();  // put back anything a jail switched, unless he is still jailed
 			try { ReapplyTweaks(); } catch (...) {}
 		}
 		if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
