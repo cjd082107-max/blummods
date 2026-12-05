@@ -1,3 +1,4 @@
+Fallout 4: timed events (jail, invincible, freeze, super speed...) count down in Fallout's own pop-up: every 10 seconds and at 5 seconds.
 Fallout 4: spawned enemies always show up: if one doesn't appear in front of you, it is spawned right on you instead (and the mod's log says what happened).
 Fallout 4: if the jail teleport doesn't start, the cage is built on you right away (no 20-second wait), and when that jail ends the cage just disappears.
 Fallout 4: Jail really teleports you now (it loads the jail cave by name instead of pointing at a spot in an unloaded cave), and brings you back to your exact spot afterwards.

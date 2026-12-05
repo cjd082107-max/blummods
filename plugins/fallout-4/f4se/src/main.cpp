@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.8";
+	constexpr auto PLUGIN_VERSION = "2.4.9";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -1004,6 +1004,31 @@ namespace
 	void DrawTimers()
 	{
 		if (GameBusy()) return;  // never touch the HUD movie during a loading screen
+
+		// 2.4.9 (Carter: "can you add that timer that pops up on the screen"): he never saw the top-centre field,
+		// but he does see Fallout's own top-left pop-up. So the countdown also goes there: every 10 seconds
+		// ("JAIL: 20s left") and at 5 seconds. Not at the very start: the start already shows "JAIL: 30 seconds".
+		{
+			static std::map<std::string, long long> lastPopup;  // game thread only
+			std::vector<std::string> popups;
+			{
+				std::scoped_lock l{ g_timerLock };
+				const auto now = std::chrono::steady_clock::now();
+				for (auto it = lastPopup.begin(); it != lastPopup.end();) it = g_timers.contains(it->first) ? std::next(it) : lastPopup.erase(it);
+				for (const auto& [key, t] : g_timers) {
+					const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t.end - now).count();
+					if (ms <= 0) continue;
+					const long long left = (ms + 999) / 1000;
+					auto found = lastPopup.find(key);
+					if (found == lastPopup.end()) { lastPopup[key] = left; continue; }  // just started
+					if (found->second == left) continue;
+					found->second = left;
+					if (left % 10 == 0 || left == 5) popups.push_back(std::format("{}: {}s left", t.label, left));
+				}
+			}
+			for (const auto& p : popups) RE::SendHUDMessage::ShowHUDMessage(p.c_str(), "", false, false);
+		}
+
 		auto ui = RE::UI::GetSingleton();
 		if (!ui) return;
 		auto menu = ui->GetMenu("HUDMenu"sv);
