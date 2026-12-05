@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.0";
+	constexpr auto PLUGIN_VERSION = "2.4.1";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)

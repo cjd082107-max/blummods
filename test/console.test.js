@@ -60,6 +60,9 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   r = rig(); c = new ConsoleRunner(r.io); c.run(act('super_strength'), { seconds: 5 }); await settle(); r.advance(5000); await settle();
   assert.ok(r.runs[0].includes('player.modav carryweight 100000') && r.runs[1].includes('player.modav carryweight -100000'));
   assert.deepStrictEqual(r.shown.map((x) => x[1]), ['SUPER STRENGTH', 'SUPER STRENGTH']);
+  // no zoomed recon / night vision / thermal scopes: modded guns use iron sights (Carter 2026-12-04)
+  const zoom = new Set(['00169B5E']);
+  for (const cg of act('random_big_gun').custom) assert.strictEqual(cg.mods.filter((x) => zoom.has(x)).length, 0);
   // death rays no longer use Liberty Prime's laser (too bright on stream)
   assert.ok(!act('random_big_gun').custom.some((g) => g.tweak.projectile === '0018558D'));
 
