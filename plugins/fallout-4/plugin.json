@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.4.7",
+  "version": "2.4.8",
   "actions": [
     {
       "id": "spawn_random_deathclaw",

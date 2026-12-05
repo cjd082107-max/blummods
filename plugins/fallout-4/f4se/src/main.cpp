@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.7";
+	constexpr auto PLUGIN_VERSION = "2.4.8";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -273,16 +273,64 @@ namespace
 		for (auto& t : later) WhenReady(std::move(t.what), std::move(t.fn), t.tries);
 	}
 
+	// How many new dynamic (FF...) references are in the player's cell compared with "before".
+	int NewRefs(RE::TESObjectCELL* cell, const std::set<std::uint32_t>& before)
+	{
+		int n = 0;
+		if (!cell) return 0;
+		cell->ForEachReference([&](RE::TESObjectREFR* ref) {
+			if (ref && ref->GetFormID() >= 0xFF000000 && !before.contains(ref->GetFormID())) ++n;
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		return n;
+	}
+	std::set<std::uint32_t> CellRefs(RE::TESObjectCELL* cell)
+	{
+		std::set<std::uint32_t> out;
+		if (!cell) return out;
+		cell->ForEachReference([&](RE::TESObjectREFR* ref) {
+			if (ref && ref->GetFormID() >= 0xFF000000) out.insert(ref->GetFormID());
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		return out;
+	}
+
+	// 2.4.8 (Carter 2026-12-04): after a jail, spawns ran ("Ran 1 line") but nothing appeared. Each spawn
+	// ("player.placeatme X n 300 0", 300 units ahead) is now checked: if nothing new appeared in his cell, it is
+	// spawned again right on him ("player.placeatme X n"), and the log says what happened either way.
 	void RunLines(std::vector<std::string> lines)
 	{
 		WhenReady("Event", [lines = std::move(lines)]() {
 			int ran = 0;
+			auto player = RE::PlayerCharacter::GetSingleton();
 			for (const auto& l : lines) {
 				if (!SafeLine(l)) { Say("Refused a console line that BlumMods doesn't use: " + l); continue; }
+				std::string lower;
+				for (unsigned char c : l) lower += static_cast<char>(std::tolower(c));
+				const bool spawn = lower.starts_with("player.placeatme ");
+				auto cell = spawn && player ? player->GetParentCell() : nullptr;
+				const auto before = CellRefs(cell);
 				RE::Console::ExecuteCommand(l.c_str());
+				RE::Console::RunQueuedCommands();
 				++ran;
+				if (!cell) continue;
+				const int got = NewRefs(cell, before);
+				if (got > 0) { REX::INFO("Spawn ok ({} new): {}", got, l); continue; }
+				// Nothing new in his cell. Try again on top of him: "player.placeatme <id> <count>".
+				std::vector<std::string> w;
+				for (std::size_t s = 0, e; s < l.size(); s = e + 1) { e = l.find(' ', s); if (e == std::string::npos) e = l.size(); if (e > s) w.push_back(l.substr(s, e - s)); }
+				if (w.size() > 3) {
+					const auto retry = w[0] + " " + w[1] + " " + w[2];
+					const auto before2 = CellRefs(cell);
+					RE::Console::ExecuteCommand(retry.c_str());
+					RE::Console::RunQueuedCommands();
+					const int got2 = NewRefs(cell, before2);
+					const auto pos = player->GetPosition();
+					Say(std::format("Spawn: nothing appeared ahead of him, spawned on him instead ({} new) [cell {:08X}, at {:.0f} {:.0f} {:.0f}]", got2, cell->GetFormID(), pos.x, pos.y, pos.z));
+				} else {
+					Say(std::format("Spawn: nothing new appeared for \"{}\" [cell {:08X}]", l, cell->GetFormID()));
+				}
 			}
-			RE::Console::RunQueuedCommands();
 			REX::INFO("Ran {} line(s)", ran);
 		});
 	}
@@ -674,8 +722,8 @@ namespace
 
 	void SetDetection(bool on)  // caller holds g_jailLock; tdetect toggles, so only when it changes
 	{
-		if (!on && !g_detectOff) { Console({ "tdetect" }); g_detectOff = true; }
-		else if (on && g_detectOff) { Console({ "tdetect" }); g_detectOff = false; }
+		if (!on && !g_detectOff) { Console({ "tdetect" }); g_detectOff = true; REX::INFO("Jail: AI detection off (tdetect)"); }
+		else if (on && g_detectOff) { Console({ "tdetect" }); g_detectOff = false; REX::INFO("Jail: AI detection back on (tdetect)"); }
 	}
 
 	void JailBuild()  // game task, caller holds g_jailLock
