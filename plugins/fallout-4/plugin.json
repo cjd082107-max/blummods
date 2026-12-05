@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.4.2",
+  "version": "2.4.3",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -316,7 +316,7 @@
       "label": "Jail",
       "category": "Hurts",
       "icon": "⛓️",
-      "desc": "Locks the streamer in a cage right where he stands, with a little raider camp around it. The raiders hang around the fire and never attack. More gifts add time; when it ends the cage and camp disappear.",
+      "desc": "Locks the streamer in a cage right where he stands, with a little raider camp around it. He can't be hurt and can't get out (no walking out, no fast travel, no loading a save) until the time is up. The raiders hang around the fire and never attack. More gifts add time; when it ends the cage and camp disappear.",
       "params": [
         {
           "id": "seconds",
@@ -324,7 +324,7 @@
           "label": "Seconds in jail",
           "default": 30,
           "min": 10,
-          "max": 600,
+          "max": 3600,
           "step": 5
         }
       ],
@@ -333,12 +333,45 @@
         "key": "jail",
         "label": "JAIL",
         "event": "jail",
-        "on": [],
-        "off": []
+        "on": [
+          "tgm"
+        ],
+        "off": [
+          "tgm"
+        ],
+        "group": "god",
+        "shared": true
       },
       "popup": {
         "text": "JAILED {seconds}s",
         "tone": "bad"
+      },
+      "commands": []
+    },
+    {
+      "id": "reduce_jail",
+      "label": "Take time off jail",
+      "category": "Helps",
+      "icon": "⏳",
+      "desc": "Takes this many seconds off the streamer's jail time. If that uses up what is left, he is freed. Does nothing if he isn't in jail.",
+      "params": [
+        {
+          "id": "seconds",
+          "name": "Time off",
+          "label": "seconds",
+          "default": 60,
+          "min": 1,
+          "max": 3600,
+          "step": 1
+        }
+      ],
+      "timeoff": {
+        "key": "jail",
+        "param": "seconds"
+      },
+      "popup": {
+        "text": "-{seconds}s JAIL",
+        "tone": "good"
       },
       "commands": []
     },
@@ -393,7 +426,9 @@
         "off": [
           "tgm"
         ],
-        "label": "INVINCIBILITY"
+        "label": "INVINCIBILITY",
+        "group": "god",
+        "shared": true
       },
       "popup": {
         "text": "INVINCIBLE {seconds}s",

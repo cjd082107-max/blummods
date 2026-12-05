@@ -87,7 +87,7 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   r.advance(29000); await settle(); assert.deepStrictEqual(ev, [['jail', true]], 'still jailed at 39 s');
   r.advance(1000); await settle(); assert.deepStrictEqual(ev, [['jail', true], ['jail', false]]);
   assert.deepStrictEqual(r.shown, [['jail', 'JAIL', 20], ['jail', 'JAIL', 30], ['jail', 'JAIL', 0]]);
-  assert.strictEqual(r.runs.length, 0, 'nothing typed');
+  assert.deepStrictEqual(r.runs, [['tgm'], ['tgm']], 'only god mode on and off');
   assert.ok(act('random_big_gun').custom.length >= 25);
 
   // freeze turns speed back to 100
@@ -113,12 +113,53 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   assert.deepStrictEqual(speeds(r.runs), ['player.setav speedmult 0'], 'still frozen');
   r.advance(6000); await settle();
   assert.deepStrictEqual(speeds(r.runs), ['player.setav speedmult 0', 'player.setav speedmult 100']);
-  // the jail is built where he stands: no teleport, no console lines
+  // the jail is built where he stands: no teleport
   assert.ok(!/teleport/i.test(act('jail').desc));
+
+  // god mode is shared by Jail and Invincible: one tgm when the first starts, one when the last ends
+  const tgms = (runs) => runs.flat().filter((l) => l === 'tgm').length;
+  r = rig(); r.io.event = () => {}; c = new ConsoleRunner(r.io);
+  c.run(act('jail'), { seconds: 30 }); await settle();
+  assert.strictEqual(tgms(r.runs), 1, 'jail turns god mode on');
+  r.advance(5000); c.run(act('invincible'), { seconds: 10 }); await settle();
+  assert.strictEqual(tgms(r.runs), 1, 'invincible during jail does not toggle it off');
+  r.advance(10000); await settle();
+  assert.strictEqual(tgms(r.runs), 1, 'invincible ending during jail keeps god mode on');
+  r.advance(15000); await settle();
+  assert.strictEqual(tgms(r.runs), 2, 'off when the jail ends');
+  // ...and the other way round: invincible outlasts the jail
+  r = rig(); r.io.event = () => {}; c = new ConsoleRunner(r.io);
+  c.run(act('invincible'), { seconds: 60 }); c.run(act('jail'), { seconds: 10 }); await settle();
+  r.advance(10000); await settle();
+  assert.strictEqual(tgms(r.runs), 1, 'jail ending leaves invincible on');
+  r.advance(50000); await settle();
+  assert.strictEqual(tgms(r.runs), 2);
+
+  // take time off jail: shortens the timer and the HUD countdown; at 0 he is released the normal way
+  r = rig(); const jev = []; r.io.event = (n, on) => jev.push([n, on]); c = new ConsoleRunner(r.io);
+  const off = act('reduce_jail');
+  assert.strictEqual(off.label, 'Take time off jail'); assert.strictEqual(off.popup.text, '-{seconds}s JAIL'); assert.strictEqual(off.params[0].default, 60);
+  assert.match(c.run(off, { seconds: 60 }), /isn't on/, 'nothing happens out of jail');
+  c.run(act('jail'), { seconds: 2400 }); await settle(); // 40 minutes
+  r.advance(100000); c.run(off, { seconds: 600 }); await settle();
+  assert.deepStrictEqual(r.shown.slice(-1)[0], ['jail', 'JAIL', 1700], 'HUD shows the shorter time');
+  r.advance(1699000); await settle();
+  assert.deepStrictEqual(jev, [['jail', true]], 'still jailed just before the new end');
+  r.advance(1000); await settle();
+  assert.deepStrictEqual(jev, [['jail', true], ['jail', false]], 'released at the new end');
+  // paying off everything that is left releases him straight away, through the normal end
+  r = rig(); jev.length = 0; r.io.event = (n, on) => jev.push([n, on]); c = new ConsoleRunner(r.io);
+  c.run(act('jail'), { seconds: 40 }); await settle();
+  r.advance(10000); assert.match(c.run(off, { seconds: 60 }), /ended/); await settle();
+  assert.deepStrictEqual(jev, [['jail', true], ['jail', false]]);
+  assert.deepStrictEqual(r.shown.slice(-1)[0], ['jail', 'JAIL', 0]);
+  assert.strictEqual(tgms(r.runs), 2, 'god mode off again');
+  assert.strictEqual(c.timed.size, 0);
+  r.advance(60000); await settle(); assert.strictEqual(jev.length, 2, 'the old timer does not fire later');
 
   // every Fallout 4 action fills to safe lines
   r = rig(); c = new ConsoleRunner(r.io);
-  for (const a of fo4.actions) { if (!a.timed && !a.custom) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
+  for (const a of fo4.actions) { if (!a.timed && !a.custom && !a.timeoff) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
 
   // random gun: one gun plus one part for each of ITS slots (only parts made for it), sent to the mod
   r = rig(); const guns = []; r.io.gun = (g) => guns.push(g); c = new ConsoleRunner(r.io);

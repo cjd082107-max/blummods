@@ -16,6 +16,10 @@
 //       optional "group": "speedmult", "priority": 2 -> effects that change the same thing. While a stronger one
 //       of the group is on, a weaker one's "on" waits; when one ends while another of the group is still on,
 //       the strongest remaining one's "on" runs again instead of the "off" (freeze beats super speed).
+//       optional "shared": true -> the group is one switch several effects hold (god mode for Invincible and
+//       Jail): "on" runs when the first starts, "off" when the last ends.
+//   "timeoff": { "key": "jail", "param": "seconds" }
+//       takes that many seconds off a running timed effect; at 0 it ends normally (Take time off jail).
 //   "gun": { "guns": [{ "weapon": "00004822", "name": "10mm", "parts": { "receiver": [...], "barrel": [...] } }], "ammo": 60 }
 //       one random gun plus one random part for each of ITS slots (only parts made for that gun: forced
 //       foreign parts glitched, Carter 2026-12-04). Needs io.gun({ weapon, mods, ammo }) (the F4SE mod).
@@ -53,6 +57,7 @@ class ConsoleRunner {
     const v = paramValues(act, params);
     const pick = act.pick && act.pick.length ? act.pick[Math.floor(this.io.random() * act.pick.length) % act.pick.length] : '';
     if (act.timed) return this.runTimed(act, v, pick);
+    if (act.timeoff) return this.runTimeOff(act.timeoff, v);
     if (act.gun && act.gun.guns && act.gun.guns.length && this.io.gun) return this.runGun(act.gun);
     if (act.custom && act.custom.length && this.io.gun) return this.runCustom(act.custom);
     const group = act.choices && act.choices.length ? act.choices[Math.floor(this.io.random() * act.choices.length) % act.choices.length] : [];
@@ -99,12 +104,30 @@ class ConsoleRunner {
     entry.timer = this.io.setTimer(() => this.endTimed(key), ms);
     // Effects in one group change the same thing (freeze and super speed both set the run speed). A stronger
     // one that is already on wins: this one's "on" waits, and runs when that one ends (see endTimed).
+    // A "shared" group is one switch held by several effects (god mode: Invincible and Jail): "on" runs only
+    // when the first of them starts, "off" only when the last one ends, so the tgm toggles never cancel out.
     const top = this.groupTop(group, key);
+    entry.shared = !!t.shared;
     this.timed.set(key, entry);
-    if (!top || priority >= top.priority) this.queue(on);
+    if (entry.shared ? !top : !top || priority >= top.priority) this.queue(on);
     this.tellEvent(entry.event, true);
     this.tellTimer(key, label, ms / 1000);
     return `on for ${Math.round(ms / 1000)}s`;
+  }
+
+  // "Take time off jail": shortens a running timed effect. At 0 it ends the normal way (endTimed).
+  runTimeOff(t, v) {
+    const key = t.key;
+    const cur = this.timed.get(key);
+    if (!cur) return `nothing to shorten (${key} isn't on)`;
+    const ms = clamp(v[t.param || 'seconds'], 1, 36000) * 1000;
+    const now = this.io.now();
+    cur.until -= ms;
+    this.io.clearTimer(cur.timer);
+    if (cur.until <= now) { this.endTimed(key); return `-${Math.round(ms / 1000)}s, ended`; }
+    cur.timer = this.io.setTimer(() => this.endTimed(key), cur.until - now);
+    this.tellTimer(key, cur.label, (cur.until - now) / 1000);
+    return `-${Math.round(ms / 1000)}s (${Math.round((cur.until - now) / 1000)}s left)`;
   }
 
   endTimed(key) {
@@ -115,7 +138,7 @@ class ConsoleRunner {
     // (2.4.2: freeze ending used to cancel a running super speed, and speed ending used to unfreeze him).
     const top = this.groupTop(e.group, key);
     if (!top) this.queue(e.off);
-    else if (e.priority >= top.priority) this.queue(top.on);
+    else if (!e.shared && e.priority >= top.priority) this.queue(top.on);
     this.tellEvent(e.event, false);
     this.tellTimer(key, e.label, 0);
   }
