@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.5";
+	constexpr auto PLUGIN_VERSION = "2.4.6";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -586,13 +586,56 @@ namespace
 	// the jail cave first, and the cage is built where he arrives. The arrival is checked only once no loading
 	// screen is up (2.4.0 checked after a fixed 3.5 s, mid-load, and moved him back during the load). If he isn't in
 	// the cave 20 s later, the cage is built wherever he is instead, so a failed teleport can never leave him stuck.
-	// When the jail ends he goes back to an XMarker placed where he stood.
+	//
+	// 2.4.6: 2.4.5 sent him with "player.moveto <the cave's COC marker>", which does nothing when that cell isn't
+	// loaded (Carter: "it's not even attempting to teleport me"). Now he goes with "coc zUnusedCave" (centre on
+	// cell, which loads the cell by its editor ID, checked in Fallout4.esm). He comes back the same way: "coc <his
+	// cell>" from inside, or "cow <worldspace> <grid x> <grid y>" from outside, then setpos to his exact spot.
 	constexpr std::uint32_t JAIL_CELL = 0x0002B954;   // zUnusedCave
-	constexpr std::uint32_t JAIL_COC = 0x0002B977;    // COCMarkerHeading in the cave hall
-	constexpr std::uint32_t XMARKER = 0x0000003B;
+	constexpr auto          JAIL_COC = "coc zUnusedCave";
 	bool              g_travelling = false;          // sent to the cave, cage not built yet
 	std::chrono::steady_clock::time_point g_travelStart{};
-	std::uint32_t     g_returnMarker = 0;            // XMarker where he stood (checked with BaseOf before use)
+
+	// Where he was before the jail, so he can be sent back.
+	struct Spot0
+	{
+		bool          valid = false;
+		bool          interior = false;
+		std::uint32_t cellId = 0;
+		const void*   world = nullptr;
+		std::string   go;  // the console line that takes him back to that cell / worldspace
+		RE::NiPoint3  pos;
+	};
+	Spot0                                 g_from;
+	std::atomic<bool>                     g_returning{ false };
+	std::chrono::steady_clock::time_point g_returnStart{};
+
+	bool PlainName(const std::string& n)
+	{
+		if (n.empty() || n.size() > 80) return false;
+		for (unsigned char c : n) if (!(std::isalnum(c) || c == '_')) return false;
+		return true;
+	}
+
+	Spot0 SpotOf(RE::PlayerCharacter* player, RE::TESObjectCELL* cell)
+	{
+		Spot0 s;
+		s.pos = player->GetPosition();
+		s.interior = cell->IsInterior();
+		s.cellId = cell->GetFormID();
+		if (s.interior) {
+			const char* e = cell->GetFormEditorID();
+			const std::string name = e ? e : "";
+			if (PlainName(name)) { s.go = "coc " + name; s.valid = true; }
+		} else if (cell->worldSpace) {
+			s.world = cell->worldSpace;
+			const char* e = cell->worldSpace->editorID.c_str();
+			const std::string name = e ? e : "";
+			const int gx = static_cast<int>(std::floor(s.pos.x / 4096.0f)), gy = static_cast<int>(std::floor(s.pos.y / 4096.0f));
+			if (PlainName(name)) { s.go = std::format("cow {} {} {}", name, gx, gy); s.valid = true; }
+		}
+		return s;
+	}
 
 	// Refs from before a save load: only touched again if the ID still holds the same kind of object.
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> g_jailOrphans;  // ref id, base id
@@ -677,17 +720,17 @@ namespace
 			std::scoped_lock l{ g_jailLock };
 			if (!cell || g_inJail || g_travelling || !g_jailWanted) return;  // already jailed: the app just adds time
 			CleanOrphans();
-			if (g_returnMarker && BaseOf(g_returnMarker) == XMARKER) Console({ std::format("{:08X}.disable", g_returnMarker), std::format("{:08X}.markfordelete", g_returnMarker) });
-			g_returnMarker = PlaceNew(cell, XMARKER, false);
-			if (!g_returnMarker || cell->GetFormID() == JAIL_CELL) {
-				if (!g_returnMarker) Say("Jail: couldn't mark his spot, so he is caged right here instead of teleported");
+			g_returning = false;
+			g_from = SpotOf(player, cell);
+			if (!g_from.valid || cell->GetFormID() == JAIL_CELL) {
+				if (!g_from.valid) Say("Jail: this place has no name to come back to, so he is caged right here instead");
 				JailBuild();
 				return;
 			}
 			g_travelling = true;
 			g_travelStart = std::chrono::steady_clock::now();
-			Console({ std::format("player.moveto {:08X}", JAIL_COC) });
-			Say("Jail: off to the jail cave");
+			Console({ JAIL_COC });
+			Say(std::format("Jail: off to the jail cave (back later with \"{}\")", g_from.go));
 		});
 	}
 
@@ -737,6 +780,39 @@ namespace
 		SetDetection(true);
 	}
 
+	// Is he in the cell / worldspace he came from, near his spot?
+	bool InFromPlace(RE::TESObjectCELL* cell)
+	{
+		return g_from.interior ? cell->GetFormID() == g_from.cellId : (!cell->IsInterior() && static_cast<const void*>(cell->worldSpace) == g_from.world);
+	}
+	bool AtSpot(RE::TESObjectCELL* cell, RE::PlayerCharacter* player)
+	{
+		if (!InFromPlace(cell)) return false;
+		const auto p = player->GetPosition();
+		const float dx = p.x - g_from.pos.x, dy = p.y - g_from.pos.y;
+		return dx * dx + dy * dy < 300.0f * 300.0f;
+	}
+
+	// Every second after a release that sent him back: once the load is over and he is in his old cell /
+	// worldspace, put him on his exact spot. Gives up after 30 s (he just stays where coc/cow put him).
+	void ReturnHold()
+	{
+		WhenReady("Jail return", []() {
+			auto player = RE::PlayerCharacter::GetSingleton();
+			auto cell = player ? player->GetParentCell() : nullptr;
+			std::scoped_lock l{ g_jailLock };
+			if (!g_returning || !cell) return;
+			if (InFromPlace(cell)) {
+				g_returning = false;
+				Console({ std::format("player.setpos x {:.0f}", g_from.pos.x), std::format("player.setpos y {:.0f}", g_from.pos.y), std::format("player.setpos z {:.0f}", g_from.pos.z + 10) });
+				Say("Jail: back where he was");
+			} else if (std::chrono::steady_clock::now() - g_returnStart > 30s) {
+				g_returning = false;
+				Say("Jail: couldn't put him back on his exact spot");
+			}
+		}, -1);
+	}
+
 	void JailEnd()
 	{
 		g_jailWanted = false;
@@ -752,17 +828,16 @@ namespace
 				for (auto id : g_jailRefs) { lines.push_back(std::format("{:08X}.disable", id)); lines.push_back(std::format("{:08X}.markfordelete", id)); }
 				Console(lines);
 			}
-			// Back to where he stood. The marker is removed 10 s later, once he has arrived (never mid-load: WhenReady).
-			const auto marker = g_returnMarker;
-			g_returnMarker = 0;
-			if (marker && BaseOf(marker) == XMARKER) {
-				Console({ std::format("player.moveto {:08X}", marker) });
-				std::thread([marker]() {
-					std::this_thread::sleep_for(10s);
-					WhenReady("Jail marker", [marker]() {
-						if (BaseOf(marker) == XMARKER) Console({ std::format("{:08X}.disable", marker), std::format("{:08X}.markfordelete", marker) });
-					}, 2400);
-				}).detach();
+			// Back to where he stood: to his cell / worldspace, then (ReturnHold, after the load) to his exact spot.
+			if (g_from.valid) {
+				auto player = RE::PlayerCharacter::GetSingleton();
+				auto cell = player ? player->GetParentCell() : nullptr;
+				if (cell && !AtSpot(cell, player)) {
+					g_returning = true;
+					g_returnStart = std::chrono::steady_clock::now();
+					Console({ g_from.go });
+				}
+				g_from.valid = false;
 			}
 			if (!g_inJail) return;
 			g_inJail = false;
@@ -781,7 +856,8 @@ namespace
 		std::scoped_lock l{ g_jailLock };
 		for (std::size_t i = 0; i < g_jailRefs.size() && i < g_jailBases.size(); ++i) g_jailOrphans.emplace_back(g_jailRefs[i], g_jailBases[i]);
 		g_inJail = false;
-		g_travelling = false;  // after the load the cage is built where he is (g_returnMarker is kept, checked before use)
+		g_travelling = false;  // after the load the cage is built where he is (g_from is kept to send him back)
+		g_returning = false;
 		g_jailRefs.clear();
 		g_jailBases.clear();
 		g_jailCage = 0;
@@ -977,6 +1053,7 @@ namespace
 				RetryLater();
 				if (tick % 12 == 0 && g_inGame) F4SE::GetTaskInterface()->AddTask([]() { try { ReapplyTweaks(); } catch (...) {} });
 				if (tick % 4 == 0 && g_inGame && g_jailWanted) JailHold();
+				if (tick % 4 == 2 && g_inGame && g_returning) ReturnHold();
 				bool any;
 				{ std::scoped_lock l{ g_timerLock }; any = !g_timers.empty(); }
 				// Keep drawing until the field is really hidden (a draw skipped during a loading screen would
