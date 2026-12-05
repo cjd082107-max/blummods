@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.4";
+	constexpr auto PLUGIN_VERSION = "2.4.5";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -582,6 +582,18 @@ namespace
 	bool              g_fastTravelEverOff = false;  // ...at some point this session (a save made in jail stores it off)
 	bool              g_detectOff = false;          // we toggled AI detection off with tdetect (toggle it back once)
 
+	// 2.4.5 (Carter: "if you can get the jail to actually teleport me... just make it still teleport me"): he is sent to
+	// the jail cave first, and the cage is built where he arrives. The arrival is checked only once no loading
+	// screen is up (2.4.0 checked after a fixed 3.5 s, mid-load, and moved him back during the load). If he isn't in
+	// the cave 20 s later, the cage is built wherever he is instead, so a failed teleport can never leave him stuck.
+	// When the jail ends he goes back to an XMarker placed where he stood.
+	constexpr std::uint32_t JAIL_CELL = 0x0002B954;   // zUnusedCave
+	constexpr std::uint32_t JAIL_COC = 0x0002B977;    // COCMarkerHeading in the cave hall
+	constexpr std::uint32_t XMARKER = 0x0000003B;
+	bool              g_travelling = false;          // sent to the cave, cage not built yet
+	std::chrono::steady_clock::time_point g_travelStart{};
+	std::uint32_t     g_returnMarker = 0;            // XMarker where he stood (checked with BaseOf before use)
+
 	// Refs from before a save load: only touched again if the ID still holds the same kind of object.
 	std::vector<std::pair<std::uint32_t, std::uint32_t>> g_jailOrphans;  // ref id, base id
 
@@ -628,6 +640,7 @@ namespace
 		auto player = RE::PlayerCharacter::GetSingleton();
 		auto cell = player ? player->GetParentCell() : nullptr;
 		if (!cell || g_inJail || !g_jailWanted) return;
+		g_travelling = false;
 		g_jailLastBuild = std::chrono::steady_clock::now();
 		CleanOrphans();
 		g_jailRefs.clear();
@@ -659,8 +672,22 @@ namespace
 	{
 		g_jailWanted = true;
 		WhenReady("Jail", []() {
+			auto player = RE::PlayerCharacter::GetSingleton();
+			auto cell = player ? player->GetParentCell() : nullptr;
 			std::scoped_lock l{ g_jailLock };
-			JailBuild();  // already jailed: nothing (the app just adds time)
+			if (!cell || g_inJail || g_travelling || !g_jailWanted) return;  // already jailed: the app just adds time
+			CleanOrphans();
+			if (g_returnMarker && BaseOf(g_returnMarker) == XMARKER) Console({ std::format("{:08X}.disable", g_returnMarker), std::format("{:08X}.markfordelete", g_returnMarker) });
+			g_returnMarker = PlaceNew(cell, XMARKER, false);
+			if (!g_returnMarker || cell->GetFormID() == JAIL_CELL) {
+				if (!g_returnMarker) Say("Jail: couldn't mark his spot, so he is caged right here instead of teleported");
+				JailBuild();
+				return;
+			}
+			g_travelling = true;
+			g_travelStart = std::chrono::steady_clock::now();
+			Console({ std::format("player.moveto {:08X}", JAIL_COC) });
+			Say("Jail: off to the jail cave");
 		});
 	}
 
@@ -675,6 +702,12 @@ namespace
 			if (!g_jailWanted || !cell) return;
 			const auto now = std::chrono::steady_clock::now();
 			if (!g_inJail) {
+				if (g_travelling) {
+					// Runs only with no loading screen up, so "not there" really means not there.
+					if (cell->GetFormID() == JAIL_CELL) JailBuild();
+					else if (now - g_travelStart > 20s) { Say("Jail: the teleport didn't work, caging him where he is"); JailBuild(); }
+					return;
+				}
 				if (now - g_jailLastBuild > 30s) JailBuild();
 				return;
 			}
@@ -713,12 +746,27 @@ namespace
 			if (g_jailWanted) return;  // jailed again meanwhile
 			CleanOrphans();
 			JailRestore();
+			g_travelling = false;
+			if (g_inJail) {
+				std::vector<std::string> lines;
+				for (auto id : g_jailRefs) { lines.push_back(std::format("{:08X}.disable", id)); lines.push_back(std::format("{:08X}.markfordelete", id)); }
+				Console(lines);
+			}
+			// Back to where he stood. The marker is removed 10 s later, once he has arrived (never mid-load: WhenReady).
+			const auto marker = g_returnMarker;
+			g_returnMarker = 0;
+			if (marker && BaseOf(marker) == XMARKER) {
+				Console({ std::format("player.moveto {:08X}", marker) });
+				std::thread([marker]() {
+					std::this_thread::sleep_for(10s);
+					WhenReady("Jail marker", [marker]() {
+						if (BaseOf(marker) == XMARKER) Console({ std::format("{:08X}.disable", marker), std::format("{:08X}.markfordelete", marker) });
+					}, 2400);
+				}).detach();
+			}
 			if (!g_inJail) return;
 			g_inJail = false;
-			std::vector<std::string> lines;
-			for (auto id : g_jailRefs) { lines.push_back(std::format("{:08X}.disable", id)); lines.push_back(std::format("{:08X}.markfordelete", id)); }
-			Console(lines);
-			Say("Jail: released, cage removed");
+			Say("Jail: released, cage removed, sent back");
 			g_jailRefs.clear();
 			g_jailBases.clear();
 			g_jailCage = 0;
@@ -733,6 +781,7 @@ namespace
 		std::scoped_lock l{ g_jailLock };
 		for (std::size_t i = 0; i < g_jailRefs.size() && i < g_jailBases.size(); ++i) g_jailOrphans.emplace_back(g_jailRefs[i], g_jailBases[i]);
 		g_inJail = false;
+		g_travelling = false;  // after the load the cage is built where he is (g_returnMarker is kept, checked before use)
 		g_jailRefs.clear();
 		g_jailBases.clear();
 		g_jailCage = 0;

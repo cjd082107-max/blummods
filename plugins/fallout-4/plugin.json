@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.4.4",
+  "version": "2.4.5",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -316,7 +316,7 @@
       "label": "Jail",
       "category": "Hurts",
       "icon": "⛓️",
-      "desc": "Locks the streamer in a cage right where he stands. While jailed he can't be hurt, enemies stop fighting him and don't notice him, and he can't get out (no walking out, no fast travel, no loading a save) until the time is up. More gifts add time; Take time off jail shortens it.",
+      "desc": "Teleports the streamer into a cage in a hidden cave (if the teleport ever fails, the cage is built right where he stands instead). While jailed he can't be hurt, enemies stop fighting him and don't notice him, and he can't get out (no walking out, no fast travel, no loading a save) until the time is up. Then he goes back to where he was. More gifts add time; Take time off jail shortens it.",
       "params": [
         {
           "id": "seconds",
