@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.6";
+	constexpr auto PLUGIN_VERSION = "2.4.7";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -593,7 +593,7 @@ namespace
 	// cell>" from inside, or "cow <worldspace> <grid x> <grid y>" from outside, then setpos to his exact spot.
 	constexpr std::uint32_t JAIL_CELL = 0x0002B954;   // zUnusedCave
 	constexpr auto          JAIL_COC = "coc zUnusedCave";
-	bool              g_travelling = false;          // sent to the cave, cage not built yet
+	std::atomic<bool> g_travelling{ false };         // sent to the cave, cage not built yet (read by TimerLoop too)
 	std::chrono::steady_clock::time_point g_travelStart{};
 
 	// Where he was before the jail, so he can be sent back.
@@ -724,6 +724,7 @@ namespace
 			g_from = SpotOf(player, cell);
 			if (!g_from.valid || cell->GetFormID() == JAIL_CELL) {
 				if (!g_from.valid) Say("Jail: this place has no name to come back to, so he is caged right here instead");
+				g_from.valid = false;  // caged where he stands: when it ends the cage just goes
 				JailBuild();
 				return;
 			}
@@ -746,9 +747,12 @@ namespace
 			const auto now = std::chrono::steady_clock::now();
 			if (!g_inJail) {
 				if (g_travelling) {
-					// Runs only with no loading screen up, so "not there" really means not there.
+					// Runs only with no loading screen up, so "not there" really means not there. 2.4.7 (Carter): if
+					// the teleport didn't start (no loading screen 1.5 s after "coc"), the cage is built on him right
+					// away instead of after 20 s, and it is a cage-in-place jail: when it ends the cage just goes,
+					// no trip back (g_from.valid = false).
 					if (cell->GetFormID() == JAIL_CELL) JailBuild();
-					else if (now - g_travelStart > 20s) { Say("Jail: the teleport didn't work, caging him where he is"); JailBuild(); }
+					else if (now - g_travelStart > 1500ms) { Say("Jail: the teleport didn't start, caging him right here"); g_from.valid = false; JailBuild(); }
 					return;
 				}
 				if (now - g_jailLastBuild > 30s) JailBuild();
@@ -1052,7 +1056,7 @@ namespace
 			try {
 				RetryLater();
 				if (tick % 12 == 0 && g_inGame) F4SE::GetTaskInterface()->AddTask([]() { try { ReapplyTweaks(); } catch (...) {} });
-				if (tick % 4 == 0 && g_inGame && g_jailWanted) JailHold();
+				if ((tick % 4 == 0 || g_travelling) && g_inGame && g_jailWanted) JailHold();  // every 0.25 s while travelling
 				if (tick % 4 == 2 && g_inGame && g_returning) ReturnHold();
 				bool any;
 				{ std::scoped_lock l{ g_timerLock }; any = !g_timers.empty(); }

@@ -1,3 +1,4 @@
+Fallout 4: if the jail teleport doesn't start, the cage is built on you right away (no 20-second wait), and when that jail ends the cage just disappears.
 Fallout 4: Jail really teleports you now (it loads the jail cave by name instead of pointing at a spot in an unloaded cave), and brings you back to your exact spot afterwards.
 Fallout 4: Jail teleports you into a cage in a hidden cave again, and now it works: it waits for the loading screen to finish, and if the teleport ever fails it cages you right where you stand instead. You go back to where you were when it ends.
 Fallout 4: Jail is now just a cage right where you stand (no raider camp), you're invincible inside it and enemies stop fighting you and can't notice you. BlumMods now tells you when it can't get the newest game plugin, keeps trying, and won't start a modded game with an old plugin when a newer one couldn't be installed.
