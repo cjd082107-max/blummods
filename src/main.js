@@ -282,7 +282,7 @@ async function runAction(a, ev) {
       const cg = data.games.find((x) => x.id === data.activeGameId);
       const centry = cg && modloader.pluginFor(cg, pluginManifest);
       if (centry?.type === 'console' || centry?.type === 'f4se') {
-        const act = centry.actions.find((x) => x.id === a.action);
+        const act = centry.actions.find((x) => x.id === a.action) || centry.actions.find((x) => (x.aliases || []).includes(a.action));
         if (!act) { log(`${cg.name} has no action "${a.action}". Update BlumMods.`, 'warn'); break; }
         const what = consoleRunnerFor(cg, centry).run(act, params);
         log(`${cg.name}: ${act.label} (${ev.user?.nickname || ev.user?.uniqueId || 'test'}) → ${what}`);
@@ -615,6 +615,7 @@ function cleanManifest(m) {
       : { file: g.file, sha256: g.sha256.toLowerCase() }),
     actions: (Array.isArray(g.actions) ? g.actions : []).slice(0, 300).filter((a) => a && /^[\w.-]{1,60}$/.test(a.id || '')).map((a) => ({
       id: a.id, label: str(a.label, 80) || a.id, category: str(a.category, 40), icon: str(a.icon, 8), desc: str(a.desc, 400),
+      aliases: (Array.isArray(a.aliases) ? a.aliases : []).slice(0, 30).filter((x) => typeof x === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(x)),
       popup: a.popup && typeof a.popup.text === 'string' ? { text: str(a.popup.text, 80), tone: ['good', 'bad', 'multiplier'].includes(a.popup.tone) ? a.popup.tone : 'good' } : null,
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
@@ -626,14 +627,33 @@ function cleanManifest(m) {
   }));
   return { games };
 }
-function loadManifest() { try { pluginManifest = cleanManifest(JSON.parse(fs.readFileSync(MANIFEST_FILE(), 'utf8'))); } catch { /* none yet */ } }
+function loadManifest() { try { pluginManifest = cleanManifest(JSON.parse(fs.readFileSync(MANIFEST_FILE(), 'utf8'))); } catch { /* none yet */ } migrateAliases(); }
+// An action that was merged into another (e.g. the seven deathclaws into "Spawn Deathclaw") lists the old ids as aliases.
+// Saved rules that still use an old id are moved to the new action, and renamed when the name was the automatic "Gift → Action".
+function migrateAliases() {
+  let changed = false;
+  for (const r of data.rules || []) {
+    const g = data.games.find((x) => x.id === r.gameId);
+    const acts = (g && modloader.pluginFor(g, pluginManifest)?.actions) || [];
+    for (const a of r.actions || []) {
+      if (a.kind !== 'game' || acts.some((x) => x.id === a.action)) continue;
+      const to = acts.find((x) => (x.aliases || []).includes(a.action));
+      if (!to) continue;
+      a.action = to.id; changed = true;
+      const known = new Set((to.params || []).map((p) => p.id));
+      a.params = Object.fromEntries(Object.entries(a.params || {}).filter(([k]) => known.has(k)));
+      if (r.actions.length === 1 && typeof r.name === 'string' && r.name.includes(' → ')) r.name = r.name.split(' → ')[0] + ' → ' + to.label;
+    }
+  }
+  if (changed) { try { save(); } catch { /* next time */ } }
+}
 const modStatuses = () => Object.fromEntries(data.games.map((g) => [g.id, modloader.status(g, pluginManifest)]));
 async function refreshManifest() {
   try {
     const res = await net.fetch(modloader.PLUGINS_BASE + 'plugins.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(String(res.status));
     const m = await res.json();
-    if (Array.isArray(m.games)) { pluginManifest = cleanManifest(m); fs.writeFileSync(MANIFEST_FILE(), JSON.stringify(m)); send('plugins', { manifest: pluginManifest, statuses: modStatuses() }); }
+    if (Array.isArray(m.games)) { pluginManifest = cleanManifest(m); fs.writeFileSync(MANIFEST_FILE(), JSON.stringify(m)); migrateAliases(); send('plugins', { manifest: pluginManifest, statuses: modStatuses() }); }
   } catch { /* offline: keep the saved list */ }
 }
 // Put the newest plugin into every game that has the mod loader and a plugin available.

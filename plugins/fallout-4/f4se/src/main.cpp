@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.3.0";
+	constexpr auto PLUGIN_VERSION = "2.4.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -256,6 +256,7 @@ namespace
 	std::map<std::string, Tweak>    g_tweaks;   // custom gun name -> tweak
 	bool                            g_tweaksLoaded = false;
 	std::set<const void*>           g_ourRanged; // RangedData blocks we allocated (so we change them in place)
+	std::set<const void*>           g_ourAim;    // aim models we copied (no-recoil copies for custom guns)
 
 	std::wstring TweakFile()
 	{
@@ -316,6 +317,24 @@ namespace
 		}
 		if (t.speed > 0) inst->speed = weapon->weaponData.speed * t.speed;
 		if (t.damage > 0) inst->attackDamage = static_cast<std::uint16_t>(std::min(t.damage, 60000));
+		// Custom guns have no recoil (Carter 2026-12-04; normal random guns keep theirs). The aim model is shared by
+		// every gun of this type, so this gun gets its own copy with the recoil zeroed. Spread (the cone) stays, so
+		// shotguns still spread.
+		if (inst->aimModel && !g_ourAim.contains(inst->aimModel)) {
+			auto copy = RE::malloc<RE::BGSAimModel>();
+			if (copy) {
+				std::memcpy(copy, inst->aimModel, sizeof(RE::BGSAimModel));
+				auto& a = copy->aimModelData;
+				a.aimModelRecoilMaxDegPerShot = 0.0f;
+				a.aimModelRecoilMinDegPerShot = 0.0f;
+				a.aimModelRecoilHipMult = 0.0f;
+				a.aimModelRecoilArcDeg = 0.0f;
+				a.aimModelRecoilArcRotateDeg = 0.0f;
+				a.aimModelRecoilShotsForRunaway = 0;
+				g_ourAim.insert(copy);
+				inst->aimModel = copy;
+			}
+		}
 	}
 
 	// Re-applies the tweaks to every custom gun in his inventory (game thread).
@@ -597,6 +616,48 @@ namespace
 	Scaleform::GFx::Value g_field;          // our TextField inside the HUD
 	const void*           g_fieldMenu = nullptr;  // which HUDMenu it lives in (the HUD is rebuilt on loads)
 	std::string           g_fieldText;      // kept alive while Scaleform holds the pointer
+	// 2.3.0 made the field but Carter saw nothing (2026-12-04). An embedded-font TextField draws nothing when the
+	// font isn't in that movie, so if the text measures 0 wide we try the next font. Logged so the log shows which.
+	int                   g_fontTry = 0;
+	bool                  g_fieldChecked = false;
+	constexpr std::array<const char*, 3> TIMER_FONTS{ "$MAIN_Font_Bold", "$MAIN_Font", "$ConsoleFont" };
+
+	double NumberOf(Scaleform::GFx::Value& obj, const char* member)
+	{
+		Scaleform::GFx::Value v;
+		return obj.GetMember(member, &v) && v.IsNumber() ? v.GetNumber() : -1.0;
+	}
+
+	// Fallout's own top-left pop-up ("INVINCIBILITY: 30 seconds"). Always shows; used when a timer starts and ends.
+	void Notify(std::string text)
+	{
+		F4SE::GetTaskInterface()->AddTask([text = std::move(text)]() {
+			try { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), "", false, false); } catch (...) {}
+		});
+	}
+
+	// ---------- stream-friendly effects (Carter 2026-12-04: nukes made the whole screen white and shook it) ----------
+	void ToneDownEffects()
+	{
+		// Fat Man, MIRV, Liberty Prime and car nukes: no full-screen flash (image space modifier) and no blinding light.
+		int changed = 0;
+		for (std::uint32_t id : { 0x001A7FF2u, 0x00246741u, 0x001D9C16u, 0x001DE7E2u, 0x00248435u, 0x00023D3Bu }) {
+			if (auto e = RE::TESForm::GetFormByID<RE::BGSExplosion>(id)) {
+				e->formImageSpaceModifying = nullptr;
+				e->data.imageSpaceRadius = 0.0f;
+				e->data.light = nullptr;
+				++changed;
+			}
+		}
+		// Shorter explosion camera shake.
+		if (auto gs = RE::GameSettingCollection::GetSingleton()) {
+			if (auto s = gs->GetSetting("fCameraShakeTime"sv); s && s->GetType() == RE::Setting::SETTING_TYPE::kFloat) {
+				REX::INFO("fCameraShakeTime {} -> {}", s->GetFloat(), s->GetFloat() * 0.35f);
+				s->SetFloat(s->GetFloat() * 0.35f);
+			}
+		}
+		REX::INFO("Toned down {} nuke explosion(s)", changed);
+	}
 
 	void DrawTimers()
 	{
@@ -628,7 +689,7 @@ namespace
 			root->CreateObject(&g_field, "flash.text.TextField");
 			root->CreateObject(&fmt, "flash.text.TextFormat");
 			if (!g_field.IsDisplayObject()) { REX::WARN("Could not make the HUD timer"); return; }
-			fmt.SetMember("font", Scaleform::GFx::Value("$MAIN_Font_Bold"));
+			fmt.SetMember("font", Scaleform::GFx::Value(TIMER_FONTS[g_fontTry % TIMER_FONTS.size()]));
 			fmt.SetMember("size", Scaleform::GFx::Value(26.0));
 			fmt.SetMember("color", Scaleform::GFx::Value(HudColor()));
 			fmt.SetMember("align", Scaleform::GFx::Value("center"));
@@ -660,14 +721,33 @@ namespace
 				g_field.SetMember("filters", filters);
 			}
 			std::array<Scaleform::GFx::Value, 1> args{ g_field };
-			stage.Invoke("addChild", args);
+			const bool added = stage.Invoke("addChild", args);
 			g_fieldMenu = menu.get();
-			REX::INFO("HUD timer added");
+			g_fieldChecked = false;
+			REX::INFO("HUD timer added (font {}, addChild {}, stage width {}, x {})", TIMER_FONTS[g_fontTry % TIMER_FONTS.size()], added, width, (width - 700.0) / 2.0);
 		}
 
 		g_fieldText = text;
 		g_field.SetMember("text", Scaleform::GFx::Value(g_fieldText.c_str()));
 		g_field.SetMember("visible", Scaleform::GFx::Value(!text.empty()));
+
+		// First draw with this field: does the text actually have width? If not, the font is missing: try the next.
+		if (!g_fieldChecked && !text.empty()) {
+			g_fieldChecked = true;
+			const double tw = NumberOf(g_field, "textWidth");
+			REX::INFO("HUD timer text width {} (y {}, alpha {})", tw, NumberOf(g_field, "y"), NumberOf(g_field, "alpha"));
+			if (tw == 0.0 && g_fontTry + 1 < (int)TIMER_FONTS.size()) {
+				Scaleform::GFx::Value stage;
+				if (root->GetVariable(&stage, "root") && stage.IsDisplayObject()) {
+					std::array<Scaleform::GFx::Value, 1> args{ g_field };
+					stage.Invoke("removeChild", args);
+				}
+				++g_fontTry;
+				g_field = Scaleform::GFx::Value();
+				g_fieldMenu = nullptr;
+				REX::WARN("HUD timer text measured 0 wide; trying font {}", TIMER_FONTS[g_fontTry]);
+			}
+		}
 	}
 
 	std::atomic<bool> g_inGame{ false };  // a save is loaded (custom gun tweaks get re-applied)
@@ -708,9 +788,20 @@ namespace
 			auto label = GetString(json, "label");
 			auto seconds = GetNumber(json, "seconds", 0);
 			if (key.empty()) return;
-			std::scoped_lock l{ g_timerLock };
-			if (seconds <= 0) g_timers.erase(key);
-			else g_timers[key] = Timer{ label.empty() ? key : label, std::chrono::steady_clock::now() + std::chrono::milliseconds((long long)(seconds * 1000)) };
+			if (label.empty()) label = key;
+			std::string note;
+			{
+				std::scoped_lock l{ g_timerLock };
+				const bool had = g_timers.contains(key);
+				if (seconds <= 0) {
+					if (had) note = label + " ended";
+					g_timers.erase(key);
+				} else {
+					if (!had) note = label + ": " + std::to_string((long long)(seconds + 0.5)) + " seconds";
+					g_timers[key] = Timer{ label, std::chrono::steady_clock::now() + std::chrono::milliseconds((long long)(seconds * 1000)) };
+				}
+			}
+			if (!note.empty()) Notify(std::move(note));
 		}
 	}
 
@@ -726,6 +817,7 @@ namespace
 			static bool started = false;
 			if (started) return;
 			started = true;
+			try { ToneDownEffects(); } catch (...) {}
 			std::thread(ConnectionLoop).detach();
 			std::thread(TimerLoop).detach();
 			REX::INFO("BlumMods plugin {} ready", PLUGIN_VERSION);

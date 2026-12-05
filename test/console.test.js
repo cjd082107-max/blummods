@@ -24,17 +24,17 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
 
 (async () => {
   // params: defaults, clamping, whole numbers
-  assert.deepStrictEqual(paramValues(act('spawn_deathclaw_mythic'), {}), { count: 1 });
-  assert.deepStrictEqual(paramValues(act('spawn_deathclaw_mythic'), { count: 999 }), { count: 20 });
+  assert.deepStrictEqual(paramValues(act('spawn_raider_fatman'), {}), { count: 1 });
+  assert.deepStrictEqual(paramValues(act('spawn_raider_fatman'), { count: 999 }), { count: 20 });
   assert.deepStrictEqual(paramValues(act('add_caps'), { amount: 12.6 }), { amount: 13 });
   // nothing unsafe survives filling
   assert.deepStrictEqual(fill(['player.additem 0000000F {amount}', 'bad; quit', 'x {missing}'], { amount: 5 }, ''), ['player.additem 0000000F 5', 'x ']);
 
   // a plain spawn
   let r = rig(); let c = new ConsoleRunner(r.io);
-  c.run(act('spawn_deathclaw_mythic'), { count: 2 });
+  c.run(act('spawn_raider_fatman'), { count: 2 });
   await settle();
-  assert.deepStrictEqual(r.runs, [['player.placeatme 001423AD 2 300 0']]);
+  assert.deepStrictEqual(r.runs, [[act('spawn_raider_fatman').commands[0].replace('{count}', '2')]]);
 
   // gifts arriving while the console is busy go in one run together
   r = rig(); c = new ConsoleRunner(r.io);
@@ -48,6 +48,20 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   await settle();
   const all = r.runs.flat();
   assert.ok(all.includes('player.placeatme 001423AD 1 300 0'), 'random deathclaw uses the last pick with random 0.99');
+
+  // merged spawns: one action per kind picks at random, and old ids still find it
+  for (const [id, n] of [['spawn_random_deathclaw', 7], ['spawn_pa_enemy', 3], ['spawn_behemoth', 3], ['spawn_yaoguai', 2]]) assert.strictEqual(act(id).pick.length, n, id);
+  for (const old of ['spawn_deathclaw_alpha', 'spawn_deathclaw_matriarch', 'spawn_raider_pa', 'spawn_gunner_boss_pa', 'spawn_behemoth_epic', 'spawn_yaoguai_rabid', 'nuke_big']) {
+    assert.ok(!act(old), old + ' is merged away'); assert.ok(fo4.actions.some((a) => (a.aliases || []).includes(old)), old + ' has a new home');
+  }
+  assert.strictEqual(act('spawn_random_deathclaw').label, 'Spawn Deathclaw');
+  // new timed helpers, each with a HUD countdown label and an off that undoes the on
+  for (const id of ['super_speed', 'infinite_stamina', 'super_strength']) { const t = act(id).timed; assert.ok(t && t.label && t.on.length && t.off.length, id); }
+  r = rig(); c = new ConsoleRunner(r.io); c.run(act('super_strength'), { seconds: 5 }); await settle(); r.advance(5000); await settle();
+  assert.ok(r.runs[0].includes('player.modav carryweight 100000') && r.runs[1].includes('player.modav carryweight -100000'));
+  assert.deepStrictEqual(r.shown.map((x) => x[1]), ['SUPER STRENGTH', 'SUPER STRENGTH']);
+  // death rays no longer use Liberty Prime's laser (too bright on stream)
+  assert.ok(!act('random_big_gun').custom.some((g) => g.tweak.projectile === '0018558D'));
 
   // invincible: on once, more gifts add time, off once at the end
   r = rig(); c = new ConsoleRunner(r.io);
