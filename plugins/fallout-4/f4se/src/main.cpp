@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.1";
+	constexpr auto PLUGIN_VERSION = "2.4.2";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -99,13 +99,27 @@ namespace
 		return out;
 	}
 
-	// Only plain console text may run: letters, digits, spaces, dots, colons, + and -.
+	// Lines from the app may only be plain console text (letters, digits, spaces, dots, colons, _ + -) and only
+	// the commands BlumMods' Fallout 4 actions use (2.4.2 security pass): placeatme / additem / removeitem /
+	// setav / modav / forceav / equipitem on the player, tgm, and setgs of the two knock-back settings. Anything
+	// else (qqq, coc, save, load, bat, setini, kill...) is refused, even if a bad manifest or a fake app sent it.
 	bool SafeLine(const std::string& l)
 	{
 		if (l.empty() || l.size() > 160) return false;
 		for (unsigned char c : l)
 			if (!(std::isalnum(c) || c == ' ' || c == '.' || c == ':' || c == '_' || c == '+' || c == '-')) return false;
-		return true;
+		std::string s;
+		for (unsigned char c : l) s += static_cast<char>(std::tolower(c));
+		const bool onPlayer = s.starts_with("player.");
+		const std::string rest = onPlayer ? s.substr(7) : s;
+		const std::string verb = rest.substr(0, rest.find(' '));
+		if (onPlayer) {
+			static const std::set<std::string> PLAYER_VERBS{ "placeatme", "additem", "removeitem", "setav", "modav", "forceav", "equipitem" };
+			return PLAYER_VERBS.contains(verb);
+		}
+		if (verb == "tgm") return rest == "tgm";
+		if (verb == "setgs") return rest.starts_with("setgs fgameplayimpulsemultbiped ") || rest.starts_with("setgs fgameplayimpulsescale ");
+		return false;
 	}
 
 	// ---------- connection to the BlumMods app (WinHTTP WebSocket, its own thread) ----------
@@ -178,17 +192,23 @@ namespace
 
 				std::vector<char> buf(64 * 1024);
 				std::string message;
+				bool tooBig = false;
 				for (;;) {
 					DWORD read = 0;
 					WINHTTP_WEB_SOCKET_BUFFER_TYPE type{};
 					if (WinHttpWebSocketReceive(socket, buf.data(), (DWORD)buf.size(), &read, &type) != NO_ERROR) break;
 					if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) break;
-					message.append(buf.data(), read);
+					// A message too big for us is dropped as it arrives, so it can't eat memory.
+					if (!tooBig && message.size() + read <= 256 * 1024) message.append(buf.data(), read);
+					else { tooBig = true; message.clear(); }
 					if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) {
-						if (message.size() < 256 * 1024) {
+						if (!tooBig) {
 							try { HandleMessage(message); } catch (...) { REX::WARN("Skipped a message from the app"); }
+						} else {
+							REX::WARN("Skipped a message from the app that was too big");
 						}
 						message.clear();
+						tooBig = false;
 					}
 				}
 				open = false;
@@ -206,13 +226,59 @@ namespace
 		}
 	}
 
-	// ---------- running lines inside the game ----------
+	// ---------- running things inside the game, only when it is safe ----------
+	// 2.4.2: the 2.4.1 jail broke the game because a task ran WHILE a loading screen was up (the log showed it on
+	// the loading thread, not the game's main thread) and moved the player in the middle of the load. Now every
+	// game task first checks that a save is loaded and no loading screen is up; if the game is busy, the task
+	// waits (TimerLoop tries it again every quarter second) instead of running at a bad moment.
+	bool GameBusy()
+	{
+		auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->GetParentCell()) return true;
+		auto ui = RE::UI::GetSingleton();
+		return !ui || ui->GetMenuOpen(RE::BSFixedString("LoadingMenu"));
+	}
+
+	struct Later
+	{
+		std::string           what;
+		std::function<void()> fn;
+		int                   tries;
+	};
+	std::mutex         g_laterLock;
+	std::vector<Later> g_later;  // tasks waiting for a loading screen to end
+
+	// tries: how many quarter seconds it may wait (240 = 1 minute); -1 = if the game is busy, just skip it.
+	void WhenReady(std::string what, std::function<void()> fn, int tries = 240)
+	{
+		F4SE::GetTaskInterface()->AddTask([what = std::move(what), fn = std::move(fn), tries]() mutable {
+			bool busy = true;
+			try { busy = GameBusy(); } catch (...) {}
+			if (busy) {
+				if (tries < 0) return;
+				if (tries == 0) { Say(what + " skipped: the game was loading for too long"); return; }
+				std::scoped_lock l{ g_laterLock };
+				if (g_later.size() < 500) g_later.push_back(Later{ std::move(what), std::move(fn), tries - 1 });
+				return;
+			}
+			try { fn(); } catch (...) { REX::WARN("{} failed", what); }
+		});
+	}
+
+	// Called by TimerLoop: hands the waiting tasks back to the game.
+	void RetryLater()
+	{
+		std::vector<Later> later;
+		{ std::scoped_lock l{ g_laterLock }; later.swap(g_later); }
+		for (auto& t : later) WhenReady(std::move(t.what), std::move(t.fn), t.tries);
+	}
+
 	void RunLines(std::vector<std::string> lines)
 	{
-		F4SE::GetTaskInterface()->AddTask([lines = std::move(lines)]() {
+		WhenReady("Event", [lines = std::move(lines)]() {
 			int ran = 0;
 			for (const auto& l : lines) {
-				if (!SafeLine(l)) { REX::WARN("Refused line: {}", l); continue; }
+				if (!SafeLine(l)) { Say("Refused a console line that BlumMods doesn't use: " + l); continue; }
 				RE::Console::ExecuteCommand(l.c_str());
 				++ran;
 			}
@@ -255,8 +321,6 @@ namespace
 	std::mutex                      g_tweakLock;
 	std::map<std::string, Tweak>    g_tweaks;   // custom gun name -> tweak
 	bool                            g_tweaksLoaded = false;
-	std::set<const void*>           g_ourRanged; // RangedData blocks we allocated (so we change them in place)
-	std::set<const void*>           g_ourAim;    // aim models we copied (no-recoil copies for custom guns)
 
 	std::wstring TweakFile()
 	{
@@ -280,10 +344,15 @@ namespace
 			std::size_t start = 0, bar;
 			while ((bar = line.find('|', start)) != std::string::npos) { f.push_back(line.substr(start, bar - start)); start = bar + 1; }
 			f.push_back(line.substr(start));
-			if (f.size() < 5 || f[0].empty()) continue;
+			if (f.size() < 5 || f[0].empty() || f[0].size() > 40 || g_tweaks.size() >= 200) continue;
+			if (!f[4].empty() && f[4].back() == '\r') f[4].pop_back();
 			Tweak t;
 			t.projectile = HexId(f[1]);
 			try { t.projectiles = std::stoi(f[2]); t.speed = std::stof(f[3]); t.damage = std::stoi(f[4]); } catch (...) {}
+			// The file can be edited by hand: keep every value in the same range the app allows.
+			t.projectiles = std::clamp(t.projectiles, 0, 60);
+			t.speed = std::isfinite(t.speed) ? std::clamp(t.speed, 0.0f, 10.0f) : 0.0f;
+			t.damage = std::clamp(t.damage, 0, 60000);
 			g_tweaks[f[0]] = t;
 		}
 	}
@@ -299,40 +368,46 @@ namespace
 	void ApplyTweak(RE::TESObjectWEAP* weapon, RE::TESObjectWEAP::InstanceData* inst, const Tweak& t)
 	{
 		if (!weapon || !inst || !t.Any()) return;
+		// 2.4.2: the ranged data and aim model can be shared by every gun of this type, so they are never changed in
+		// place: when they don't already hold our values, this gun gets its own copy with them. (2.4.1 remembered
+		// "our" copies by address, but once the game freed one, a shared block could reuse that address and then be
+		// changed for every gun of that type.) Re-applying is a no-op once the values match.
 		if ((t.projectile || t.projectiles > 0) && inst->rangedData) {
 			auto rd = inst->rangedData;
-			if (!g_ourRanged.contains(rd)) {
-				// The ranged data can be shared with every gun of this type: give this gun its own copy.
+			auto proj = t.projectile ? RE::TESForm::GetFormByID<RE::BGSProjectile>(t.projectile) : nullptr;
+			using Count = decltype(rd->numProjectiles);
+			const Count count = t.projectiles > 0 ? static_cast<Count>(std::min(t.projectiles, 60)) : rd->numProjectiles;
+			if ((proj && rd->overrideProjectile != proj) || rd->numProjectiles != count) {
 				auto copy = RE::malloc<RE::TESObjectWEAP::RangedData>();
-				if (!copy) return;
-				std::memcpy(copy, rd, sizeof(RE::TESObjectWEAP::RangedData));
-				g_ourRanged.insert(copy);
-				inst->rangedData = copy;
-				rd = copy;
+				if (copy) {
+					std::memcpy(copy, rd, sizeof(RE::TESObjectWEAP::RangedData));
+					if (proj) copy->overrideProjectile = proj;
+					copy->numProjectiles = count;
+					inst->rangedData = copy;
+				}
 			}
-			if (t.projectile) {
-				if (auto proj = RE::TESForm::GetFormByID<RE::BGSProjectile>(t.projectile)) rd->overrideProjectile = proj;
-			}
-			if (t.projectiles > 0) rd->numProjectiles = static_cast<std::int8_t>(std::min(t.projectiles, 60));
 		}
 		if (t.speed > 0) inst->speed = weapon->weaponData.speed * t.speed;
 		if (t.damage > 0) inst->attackDamage = static_cast<std::uint16_t>(std::min(t.damage, 60000));
-		// Custom guns have no recoil (Carter 2026-12-04; normal random guns keep theirs). The aim model is shared by
-		// every gun of this type, so this gun gets its own copy with the recoil zeroed. Spread (the cone) stays, so
-		// shotguns still spread.
-		if (inst->aimModel && !g_ourAim.contains(inst->aimModel)) {
-			auto copy = RE::malloc<RE::BGSAimModel>();
-			if (copy) {
-				std::memcpy(copy, inst->aimModel, sizeof(RE::BGSAimModel));
-				auto& a = copy->aimModelData;
-				a.aimModelRecoilMaxDegPerShot = 0.0f;
-				a.aimModelRecoilMinDegPerShot = 0.0f;
-				a.aimModelRecoilHipMult = 0.0f;
-				a.aimModelRecoilArcDeg = 0.0f;
-				a.aimModelRecoilArcRotateDeg = 0.0f;
-				a.aimModelRecoilShotsForRunaway = 0;
-				g_ourAim.insert(copy);
-				inst->aimModel = copy;
+		// Custom guns have no recoil (Carter 2026-12-04; normal random guns keep theirs): this gun gets its own copy of
+		// the aim model with the recoil zeroed. Spread (the cone) stays, so shotguns still spread.
+		if (auto aim = inst->aimModel) {
+			const auto& cur = aim->aimModelData;
+			const bool noRecoil = cur.aimModelRecoilMaxDegPerShot == 0.0f && cur.aimModelRecoilMinDegPerShot == 0.0f &&
+			                      cur.aimModelRecoilHipMult == 0.0f && cur.aimModelRecoilArcDeg == 0.0f;
+			if (!noRecoil) {
+				auto copy = RE::malloc<RE::BGSAimModel>();
+				if (copy) {
+					std::memcpy(copy, aim, sizeof(RE::BGSAimModel));
+					auto& a = copy->aimModelData;
+					a.aimModelRecoilMaxDegPerShot = 0.0f;
+					a.aimModelRecoilMinDegPerShot = 0.0f;
+					a.aimModelRecoilHipMult = 0.0f;
+					a.aimModelRecoilArcDeg = 0.0f;
+					a.aimModelRecoilArcRotateDeg = 0.0f;
+					a.aimModelRecoilShotsForRunaway = 0;
+					inst->aimModel = copy;
+				}
 			}
 		}
 	}
@@ -340,6 +415,7 @@ namespace
 	// Re-applies the tweaks to every custom gun in his inventory (game thread).
 	void ReapplyTweaks()
 	{
+		if (GameBusy()) return;
 		std::scoped_lock tl{ g_tweakLock };
 		LoadTweaks();
 		if (g_tweaks.empty()) return;
@@ -363,7 +439,7 @@ namespace
 
 	void GiveGun(std::uint32_t weaponId, std::vector<std::uint32_t> modIds, int ammoCount, std::string name, Tweak tweak)
 	{
-		F4SE::GetTaskInterface()->AddTask([=]() {
+		WhenReady("Gun", [=]() {
 			auto player = RE::PlayerCharacter::GetSingleton();
 			auto weapon = RE::TESForm::GetFormByID<RE::TESObjectWEAP>(weaponId);
 			if (!player || !weapon) { Say(std::format("Gun: {:08X} is not a gun", weaponId)); return; }
@@ -429,74 +505,87 @@ namespace
 	}
 
 	// ---------- jail ----------
-	// Carter (2026-12-04): a jail event teleports him into a cage in "our own" raider camp. The raiders walk
-	// around and talk but never turn hostile; the app shows the countdown and ends it. The camp is built
-	// in zUnusedCave (CELL 0002B954), a finished cave Bethesda cut from the game: it has navmesh, no NPCs
-	// and no quests. Everything is spawned with silent console commands (Console::ExecuteCommand), found
-	// again by scanning the cave for new (FF...) references, moved into place, and deleted when he leaves.
-	// He returns to an XMarker placed where he stood.
-	constexpr std::uint32_t JAIL_CELL = 0x0002B954;
-	constexpr std::uint32_t JAIL_COC = 0x0002B977;     // COCMarkerHeading in the cave hall
-	constexpr std::uint32_t XMARKER = 0x0000003B;
+	// Carter (2026-12-04): a jail event locks him in a cage in a little raider camp; the raiders hang around and
+	// never turn hostile; the app shows the countdown and ends it.
+	//
+	// 2.4.2: the jail is built AROUND HIM, where he stands. 2.3.0-2.4.1 teleported him to zUnusedCave (a cave
+	// Bethesda cut from the game) and built the camp there 3.5 s later. In Carter's game (2026-12-04) the cave
+	// was still loading after 3.5 s, so the "he didn't arrive, send him back" step ran during the loading screen
+	// (on the loading thread) and moved him in the middle of the load. He landed back where he was, but nothing
+	// spawned any more after that, and the jail stayed "on" for good (a failed jail never reset itself), so a
+	// second jail did nothing. Now there is no teleport and no loading screen at all, every step runs only when
+	// no loading screen is up, and a jail that can't be built resets itself.
 	constexpr std::uint32_t PLAYER_FACTION = 0x0001C21C;
 
 	struct Prop
 	{
 		std::uint32_t base;
-		float x, y, z, angle;
+		float dx, dy, dz, angle;  // offset from where he stands
 	};
-	// The cave room spans about x 2290..3050, y 2400..3170, floor at z 113.
-	constexpr float CAGE_X = 2670, CAGE_Y = 2700, FLOOR_Z = 113;
-	const std::array<Prop, 9> JAIL_PROPS{ {
-		{ 0x001EDEF2, CAGE_X, CAGE_Y, FLOOR_Z, 0 },   // RaiderCampCage01, he stands inside
-		{ 0x00065585, 2470, 2560, FLOOR_Z, 0 },       // CampFireMed01_Off_Blocks
-		{ 0x001DA025, 2470, 2560, FLOOR_Z + 12, 0 },  // FXFireMed01 (the flames)
-		{ 0x0008ADF9, 2470, 2560, FLOOR_Z + 80, 0 },  // defaultLightFire01Flicker
-		{ 0x0002FBF9, 2880, 2540, FLOOR_Z, 90 },      // NpcBedGroundSleep01 (raiders can lie on it)
-		{ 0x0002FBF9, 2880, 2660, FLOOR_Z, 90 },
-		{ 0x000DB85C, 2470, 2700, FLOOR_Z, 90 },      // NpcBenchStoneSit01 by the fire
-		{ 0x002239CB, 2900, 3000, 81, 200 },          // Raider_Clutter01
-		{ 0x001EDEF5, 2330, 2800, FLOOR_Z, 90 },      // RaiderCampBarbedWire03
+	const std::array<Prop, 6> JAIL_PROPS{ {
+		{ 0x001EDEF2, 0, 0, 0, 0 },          // RaiderCampCage01, around him
+		{ 0x00065585, -230, 150, 0, 0 },     // CampFireMed01_Off_Blocks
+		{ 0x001DA025, -230, 150, 12, 0 },    // FXFireMed01 (the flames)
+		{ 0x0008ADF9, -230, 150, 80, 0 },    // defaultLightFire01Flicker
+		{ 0x000DB85C, -230, 300, 0, 90 },    // NpcBenchStoneSit01 by the fire
+		{ 0x002239CB, 260, 260, 0, 200 },    // Raider_Clutter01
 	} };
 	struct Spot
 	{
 		std::uint32_t npc;  // levelled raider list
-		float x, y;
+		float dx, dy;
 	};
 	const std::array<Spot, 4> JAIL_RAIDERS{ {
-		{ 0x00022E48, 2470, 2860 },  // LCharRaider
-		{ 0x00022E48, 2880, 2860 },
-		{ 0x00022E48, 2560, 2470 },
-		{ 0x0007CE08, 2870, 2760 },  // LCharRaiderBoss
+		{ 0x00022E48, -330, -40 },  // LCharRaider
+		{ 0x00022E48, 280, 120 },
+		{ 0x00022E48, 40, -320 },
+		{ 0x0007CE08, 300, -200 },  // LCharRaiderBoss
 	} };
+	constexpr float JAIL_HOLD = 160.0f;  // if he gets further than this from the cage centre, he is put back
 
+	// Touched only by game tasks; the lock is just a guard.
 	std::mutex                 g_jailLock;
 	bool                       g_inJail = false;
-	std::uint32_t              g_returnMarker = 0;
-	std::vector<std::uint32_t> g_jailRefs;  // everything we spawned in the cave
+	RE::NiPoint3               g_jailCenter;
+	std::uint32_t              g_jailCell = 0;          // interior cell's form ID, 0 outside
+	const void*                g_jailWorld = nullptr;   // outside: the worldspace
+	bool                       g_jailLeft = false;      // he got away (a door, fast travel): stop pulling him back
+	std::vector<std::uint32_t> g_jailRefs;              // everything we spawned
 
-	void Console(const std::vector<std::string>& lines)  // game thread
+	void Console(const std::vector<std::string>& lines)  // game thread, our own trusted lines
 	{
 		for (const auto& l : lines) RE::Console::ExecuteCommand(l.c_str());
 		RE::Console::RunQueuedCommands();
 	}
 
-	// The newest reference we made (FF... form ID) in this cell that isn't known yet, optionally of one base form or any actor.
-	RE::TESObjectREFR* FindNew(RE::TESObjectCELL* cell, std::uint32_t base, bool anyActor, const std::vector<std::uint32_t>& known)
+	std::set<std::uint32_t> DynamicRefs(RE::TESObjectCELL* cell)
 	{
-		if (!cell) return nullptr;
-		RE::TESObjectREFR* best = nullptr;
+		std::set<std::uint32_t> out;
 		cell->ForEachReference([&](RE::TESObjectREFR* ref) {
-			if (!ref || ref->GetFormID() < 0xFF000000 || ref->IsPlayer()) return RE::BSContainer::ForEachResult::kContinue;
-			if (std::find(known.begin(), known.end(), ref->GetFormID()) != known.end()) return RE::BSContainer::ForEachResult::kContinue;
-			const bool actor = ref->GetFormType() == RE::ENUM_FORM_ID::kACHR;
+			if (ref && ref->GetFormID() >= 0xFF000000) out.insert(ref->GetFormID());
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		return out;
+	}
+
+	// placeatme at him, then finds the one reference that wasn't in his cell before (dynamic form IDs get
+	// reused, so "the highest ID" isn't always the newest). Returns its form ID, 0 if not found.
+	std::uint32_t PlaceNew(RE::TESObjectCELL* cell, std::uint32_t base, bool actor)
+	{
+		const auto before = DynamicRefs(cell);
+		Console({ std::format("player.placeatme {:08X} 1", base) });
+		std::uint32_t found = 0;
+		cell->ForEachReference([&](RE::TESObjectREFR* ref) {
+			if (!ref || ref->GetFormID() < 0xFF000000 || ref->IsPlayerRef() || before.contains(ref->GetFormID())) return RE::BSContainer::ForEachResult::kContinue;
+			const bool isActor = ref->GetFormType() == RE::ENUM_FORM_ID::kACHR;
 			auto obj = ref->GetObjectReference();
-			if (anyActor ? actor : (obj && obj->GetFormID() == base)) {
-				if (!best || ref->GetFormID() > best->GetFormID()) best = ref;
+			if (actor ? isActor : (obj && obj->GetFormID() == base)) {
+				found = ref->GetFormID();
+				return RE::BSContainer::ForEachResult::kStop;
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
-		return best;
+		return found;
 	}
 
 	std::vector<std::string> PlaceLines(std::uint32_t id, float x, float y, float z, float angle)
@@ -508,85 +597,101 @@ namespace
 		};
 	}
 
-	void BuildCamp()  // game thread, once he is in the cave
-	{
-		auto player = RE::PlayerCharacter::GetSingleton();
-		auto cell = player ? player->GetParentCell() : nullptr;
-		std::scoped_lock l{ g_jailLock };
-		if (!g_inJail || !g_jailRefs.empty()) return;  // released already, or built already
-		if (!cell || cell->GetFormID() != JAIL_CELL) {
-			Say("Jail: he didn't arrive in the cave, sending him back");
-			if (g_returnMarker) Console({ std::format("player.moveto {:08X}", g_returnMarker) });
-			return;
-		}
-		for (const auto& p : JAIL_PROPS) {
-			Console({ std::format("player.placeatme {:08X} 1", p.base) });
-			if (auto ref = FindNew(cell, p.base, false, g_jailRefs)) {
-				g_jailRefs.push_back(ref->GetFormID());
-				Console(PlaceLines(ref->GetFormID(), p.x, p.y, p.z, p.angle));
-			} else {
-				REX::WARN("Jail: could not place {:08X}", p.base);
-			}
-		}
-		for (const auto& s : JAIL_RAIDERS) {
-			Console({ std::format("player.placeatme {:08X} 1", s.npc) });
-			if (auto ref = FindNew(cell, 0, true, g_jailRefs)) {
-				const auto id = ref->GetFormID();
-				g_jailRefs.push_back(id);
-				Console({
-					std::format("{:08X}.removefromallfactions", id),
-					std::format("{:08X}.addtofaction {:08X} 0", id, PLAYER_FACTION),
-					std::format("{:08X}.setav aggression 0", id),
-					std::format("{:08X}.setav confidence 0", id),
-					std::format("{:08X}.stopcombat", id),
-					std::format("{:08X}.setpos x {:.0f}", id, s.x), std::format("{:08X}.setpos y {:.0f}", id, s.y), std::format("{:08X}.setpos z {:.0f}", id, FLOOR_Z + 20),
-				});
-			}
-		}
-		// Him: in the middle of the cage, facing the fire.
-		Console({ std::format("player.setpos x {:.0f}", CAGE_X), std::format("player.setpos y {:.0f}", CAGE_Y), std::format("player.setpos z {:.0f}", FLOOR_Z + 20), "player.setangle z 240" });
-		Say(std::format("Jail: camp built ({} things)", g_jailRefs.size()));
-	}
-
 	void JailStart()
 	{
-		F4SE::GetTaskInterface()->AddTask([]() {
+		WhenReady("Jail", []() {
 			auto player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !player->GetParentCell()) return;
-			{
-				std::scoped_lock l{ g_jailLock };
-				if (g_inJail) return;
-				g_inJail = true;
-				g_jailRefs.clear();
-				g_returnMarker = 0;
-				Console({ std::format("player.placeatme {:08X} 1", XMARKER) });
-				if (auto marker = FindNew(player->GetParentCell(), XMARKER, false, {})) g_returnMarker = marker->GetFormID();
+			auto cell = player ? player->GetParentCell() : nullptr;
+			if (!cell) return;
+			std::scoped_lock l{ g_jailLock };
+			if (g_inJail) return;  // already jailed: the app just adds time
+			g_inJail = true;
+			g_jailLeft = false;
+			g_jailRefs.clear();
+			const auto c = player->GetPosition();
+			g_jailCenter = c;
+			g_jailCell = cell->IsInterior() ? cell->GetFormID() : 0;
+			g_jailWorld = cell->IsInterior() ? nullptr : static_cast<const void*>(cell->worldSpace);
+
+			int missing = 0;
+			for (const auto& p : JAIL_PROPS) {
+				if (auto id = PlaceNew(cell, p.base, false)) {
+					g_jailRefs.push_back(id);
+					Console(PlaceLines(id, c.x + p.dx, c.y + p.dy, c.z + p.dz, p.angle));
+				} else {
+					++missing;
+					REX::WARN("Jail: could not place {:08X}", p.base);
+				}
 			}
-			if (!g_returnMarker) REX::WARN("Jail: no return marker, he'll be sent back with the jail anyway");
-			Console({ std::format("player.moveto {:08X}", JAIL_COC) });
-			Say("Jail: off to the raider camp");
+			for (const auto& s : JAIL_RAIDERS) {
+				if (auto id = PlaceNew(cell, s.npc, true)) {
+					g_jailRefs.push_back(id);
+					Console({
+						std::format("{:08X}.removefromallfactions", id),
+						std::format("{:08X}.addtofaction {:08X} 0", id, PLAYER_FACTION),
+						std::format("{:08X}.setav aggression 0", id),
+						std::format("{:08X}.setav confidence 0", id),
+						std::format("{:08X}.stopcombat", id),
+						std::format("{:08X}.setpos x {:.0f}", id, c.x + s.dx), std::format("{:08X}.setpos y {:.0f}", id, s.dy + c.y), std::format("{:08X}.setpos z {:.0f}", id, c.z + 40),
+					});
+				} else {
+					++missing;
+					REX::WARN("Jail: could not place raider {:08X}", s.npc);
+				}
+			}
+			if (g_jailRefs.empty()) {
+				g_inJail = false;  // nothing could be built: don't stay "jailed" forever
+				Say("Jail: couldn't build the cage here, skipped");
+				return;
+			}
+			Say(std::format("Jail: cage built around him ({} things{})", g_jailRefs.size(), missing ? std::format(", {} missing", missing) : ""));
 		});
-		std::thread([]() {
-			std::this_thread::sleep_for(3500ms);  // the cave loads
-			F4SE::GetTaskInterface()->AddTask([]() { try { BuildCamp(); } catch (...) { REX::WARN("Jail: building the camp failed"); } });
-		}).detach();
+	}
+
+	// Every second while jailed: if he slipped out of the cage (same place, no loading screen), put him back in.
+	void JailHold()
+	{
+		WhenReady("Jail hold", []() {
+			auto player = RE::PlayerCharacter::GetSingleton();
+			auto cell = player ? player->GetParentCell() : nullptr;
+			std::scoped_lock l{ g_jailLock };
+			if (!g_inJail || g_jailLeft || !cell) return;
+			const bool samePlace = cell->IsInterior() ? cell->GetFormID() == g_jailCell : (g_jailCell == 0 && static_cast<const void*>(cell->worldSpace) == g_jailWorld);
+			if (!samePlace) {
+				g_jailLeft = true;
+				Say("Jail: he left the area (door or fast travel), not pulling him back");
+				return;
+			}
+			const auto p = player->GetPosition();
+			const float dx = p.x - g_jailCenter.x, dy = p.y - g_jailCenter.y, dz = p.z - g_jailCenter.z;
+			if (dx * dx + dy * dy > JAIL_HOLD * JAIL_HOLD || std::fabs(dz) > 400.0f) {
+				Console({ std::format("player.setpos x {:.0f}", g_jailCenter.x), std::format("player.setpos y {:.0f}", g_jailCenter.y), std::format("player.setpos z {:.0f}", g_jailCenter.z + 10) });
+			}
+		}, -1);
 	}
 
 	void JailEnd()
 	{
-		F4SE::GetTaskInterface()->AddTask([]() {
+		// May wait up to 10 minutes for a loading screen; the cleanup must not be lost.
+		WhenReady("Jail release", []() {
 			std::scoped_lock l{ g_jailLock };
 			if (!g_inJail) return;
 			g_inJail = false;
 			std::vector<std::string> lines;
-			if (g_returnMarker) lines.push_back(std::format("player.moveto {:08X}", g_returnMarker));
 			for (auto id : g_jailRefs) { lines.push_back(std::format("{:08X}.disable", id)); lines.push_back(std::format("{:08X}.markfordelete", id)); }
-			if (g_returnMarker) { lines.push_back(std::format("{:08X}.disable", g_returnMarker)); lines.push_back(std::format("{:08X}.markfordelete", g_returnMarker)); }
 			Console(lines);
 			Say(std::format("Jail: released, cleaned up {} things", g_jailRefs.size()));
 			g_jailRefs.clear();
-			g_returnMarker = 0;
-		});
+		}, 2400);
+	}
+
+	// A save is being loaded: the camp's references belong to the old game (their IDs may mean other things in
+	// the new one), so forget them without touching anything.
+	void JailForget()
+	{
+		std::scoped_lock l{ g_jailLock };
+		g_inJail = false;
+		g_jailRefs.clear();
 	}
 
 	// ---------- the HUD countdown ----------
@@ -613,9 +718,13 @@ namespace
 		return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
 	}
 
-	Scaleform::GFx::Value g_field;          // our TextField inside the HUD
-	const void*           g_fieldMenu = nullptr;  // which HUDMenu it lives in (the HUD is rebuilt on loads)
+	// Our TextField inside the HUD, and the HUDMenu it lives in. 2.4.2: the menu is held (a counted pointer), so if
+	// the HUD is ever rebuilt the old movie stays alive until our field in it is released first (2.4.1 kept only its
+	// address, so the field could outlive its movie). Both are made once and never freed, so nothing runs at exit.
+	Scaleform::GFx::Value&     g_field = *new Scaleform::GFx::Value();
+	Scaleform::Ptr<RE::IMenu>& g_fieldMenu = *new Scaleform::Ptr<RE::IMenu>();
 	std::string           g_fieldText;      // kept alive while Scaleform holds the pointer
+	std::atomic<bool>     g_fieldShown{ false };  // the countdown is on screen (TimerLoop keeps drawing until it is hidden)
 	// 2.3.0 made the field but Carter saw nothing (2026-12-04). An embedded-font TextField draws nothing when the
 	// font isn't in that movie, so if the text measures 0 wide we try the next font. Logged so the log shows which.
 	int                   g_fontTry = 0;
@@ -631,9 +740,7 @@ namespace
 	// Fallout's own top-left pop-up ("INVINCIBILITY: 30 seconds"). Always shows; used when a timer starts and ends.
 	void Notify(std::string text)
 	{
-		F4SE::GetTaskInterface()->AddTask([text = std::move(text)]() {
-			try { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), "", false, false); } catch (...) {}
-		});
+		WhenReady("Notice", [text = std::move(text)]() { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), "", false, false); }, 40);
 	}
 
 	// ---------- stream-friendly effects (Carter 2026-12-04: nukes made the whole screen white and shook it) ----------
@@ -661,6 +768,7 @@ namespace
 
 	void DrawTimers()
 	{
+		if (GameBusy()) return;  // never touch the HUD movie during a loading screen
 		auto ui = RE::UI::GetSingleton();
 		if (!ui) return;
 		auto menu = ui->GetMenu("HUDMenu"sv);
@@ -681,8 +789,10 @@ namespace
 			}
 		}
 
-		if (g_fieldMenu != menu.get() || !g_field.IsDisplayObject()) {
-			if (text.empty()) return;
+		if (g_fieldMenu.get() != menu.get() || !g_field.IsDisplayObject()) {
+			if (text.empty()) { g_fieldShown = false; return; }
+			g_field = Scaleform::GFx::Value();  // let go of the old field while its movie is still held
+			g_fieldMenu = menu;
 			Scaleform::GFx::Value stage;
 			if (!root->GetVariable(&stage, "root") || !stage.IsDisplayObject()) return;
 			Scaleform::GFx::Value fmt;
@@ -722,7 +832,6 @@ namespace
 			}
 			std::array<Scaleform::GFx::Value, 1> args{ g_field };
 			const bool added = stage.Invoke("addChild", args);
-			g_fieldMenu = menu.get();
 			g_fieldChecked = false;
 			REX::INFO("HUD timer added (font {}, addChild {}, stage width {}, x {})", TIMER_FONTS[g_fontTry % TIMER_FONTS.size()], added, width, (width - 700.0) / 2.0);
 		}
@@ -730,6 +839,7 @@ namespace
 		g_fieldText = text;
 		g_field.SetMember("text", Scaleform::GFx::Value(g_fieldText.c_str()));
 		g_field.SetMember("visible", Scaleform::GFx::Value(!text.empty()));
+		g_fieldShown = !text.empty();
 
 		// First draw with this field: does the text actually have width? If not, the font is missing: try the next.
 		if (!g_fieldChecked && !text.empty()) {
@@ -744,7 +854,7 @@ namespace
 				}
 				++g_fontTry;
 				g_field = Scaleform::GFx::Value();
-				g_fieldMenu = nullptr;
+				g_fieldMenu.reset();
 				REX::WARN("HUD timer text measured 0 wide; trying font {}", TIMER_FONTS[g_fontTry]);
 			}
 		}
@@ -756,13 +866,26 @@ namespace
 	{
 		for (int tick = 0;; ++tick) {
 			std::this_thread::sleep_for(250ms);
-			if (tick % 12 == 0 && g_inGame) F4SE::GetTaskInterface()->AddTask([]() { try { ReapplyTweaks(); } catch (...) {} });
-			bool any;
-			{ std::scoped_lock l{ g_timerLock }; any = !g_timers.empty(); }
-			static bool wasAny = false;
-			if (any || wasAny) F4SE::GetTaskInterface()->AddTask([]() { try { DrawTimers(); } catch (...) {} });
-			wasAny = any;
+			try {
+				RetryLater();
+				if (tick % 12 == 0 && g_inGame) F4SE::GetTaskInterface()->AddTask([]() { try { ReapplyTweaks(); } catch (...) {} });
+				if (tick % 4 == 0 && g_inGame) JailHold();
+				bool any;
+				{ std::scoped_lock l{ g_timerLock }; any = !g_timers.empty(); }
+				// Keep drawing until the field is really hidden (a draw skipped during a loading screen would
+				// otherwise leave the last number on screen).
+				if (any || g_fieldShown) F4SE::GetTaskInterface()->AddTask([]() { try { DrawTimers(); } catch (...) {} });
+			} catch (...) {
+				// never let this thread die: it is what retries waiting events
+			}
 		}
+	}
+
+	int GetInt(const std::string& json, const char* key, int fallback, int lo, int hi)
+	{
+		const double v = GetNumber(json, key, fallback);
+		if (!std::isfinite(v)) return fallback;
+		return static_cast<int>(std::clamp(v, static_cast<double>(lo), static_cast<double>(hi)));
 	}
 
 	void HandleMessage(const std::string& json)
@@ -775,20 +898,24 @@ namespace
 			for (const auto& m : GetStringArray(json, "mods")) if (auto id = HexId(m)) mods.push_back(id);
 			Tweak t;
 			t.projectile = HexId(GetString(json, "projectile"));
-			t.projectiles = (int)GetNumber(json, "projectiles", 0);
-			t.speed = (float)GetNumber(json, "speed", 0);
-			t.damage = (int)GetNumber(json, "damage", 0);
+			t.projectiles = GetInt(json, "projectiles", 0, 0, 60);
+			const double speed = GetNumber(json, "speed", 0);
+			t.speed = std::isfinite(speed) ? static_cast<float>(std::clamp(speed, 0.0, 10.0)) : 0.0f;
+			t.damage = GetInt(json, "damage", 0, 0, 60000);
 			auto name = GetString(json, "name");
 			if (name.size() > 40) name.resize(40);
-			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), (int)GetNumber(json, "ammo", 60), name, t);
+			if (mods.size() > 40) mods.resize(40);
+			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), GetInt(json, "ammo", 60, 0, 1000), name, t);
 		} else if (type == "jail") {
 			if (GetNumber(json, "on", 0) > 0) JailStart(); else JailEnd();
 		} else if (type == "timer") {
 			auto key = GetString(json, "key");
 			auto label = GetString(json, "label");
-			auto seconds = GetNumber(json, "seconds", 0);
-			if (key.empty()) return;
+			auto seconds = std::clamp(GetNumber(json, "seconds", 0), -1.0, 36000.0);
+			if (!std::isfinite(seconds)) seconds = 0;
+			if (key.empty() || key.size() > 40) return;
 			if (label.empty()) label = key;
+			if (label.size() > 40) label.resize(40);
 			std::string note;
 			{
 				std::scoped_lock l{ g_timerLock };
@@ -808,7 +935,10 @@ namespace
 	void OnF4SE(F4SE::MessagingInterface::Message* a_msg)
 	{
 		if (!a_msg) return;
-		if (a_msg->type == F4SE::MessagingInterface::kPreLoadGame) g_inGame = false;
+		if (a_msg->type == F4SE::MessagingInterface::kPreLoadGame) {
+			g_inGame = false;
+			JailForget();  // a jail from the old game must not touch the new one
+		}
 		if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
 			g_inGame = true;
 			try { ReapplyTweaks(); } catch (...) {}

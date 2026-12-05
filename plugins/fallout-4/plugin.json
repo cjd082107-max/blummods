@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.4.1",
+  "version": "2.4.2",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -301,7 +301,9 @@
           "player.modav carryweight 1",
           "player.modav carryweight -1"
         ],
-        "label": "FROZEN"
+        "label": "FROZEN",
+        "group": "speedmult",
+        "priority": 2
       },
       "popup": {
         "text": "FROZEN {seconds}s",
@@ -314,7 +316,7 @@
       "label": "Jail",
       "category": "Hurts",
       "icon": "⛓️",
-      "desc": "Teleports the streamer into a cage in a hidden raider camp. The raiders hang around the fire and never attack. More gifts add time; when it ends he goes back to where he was.",
+      "desc": "Locks the streamer in a cage right where he stands, with a little raider camp around it. The raiders hang around the fire and never attack. More gifts add time; when it ends the cage and camp disappear.",
       "params": [
         {
           "id": "seconds",
@@ -429,7 +431,9 @@
           "player.setav speedmult 100",
           "player.modav carryweight 1",
           "player.modav carryweight -1"
-        ]
+        ],
+        "group": "speedmult",
+        "priority": 1
       },
       "popup": {
         "text": "SUPER SPEED {seconds}s",

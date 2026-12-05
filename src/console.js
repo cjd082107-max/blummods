@@ -13,6 +13,9 @@
 //       io.timer(key, label, seconds) is told when it starts, gets more time, and ends (seconds 0), so the game
 //       can show a countdown (Carter, 2026-12-04: every timed event gets an on-screen timer).
 //       on runs once when the effect starts, off when the time is up; more gifts add more time.
+//       optional "group": "speedmult", "priority": 2 -> effects that change the same thing. While a stronger one
+//       of the group is on, a weaker one's "on" waits; when one ends while another of the group is still on,
+//       the strongest remaining one's "on" runs again instead of the "off" (freeze beats super speed).
 //   "gun": { "guns": [{ "weapon": "00004822", "name": "10mm", "parts": { "receiver": [...], "barrel": [...] } }], "ammo": 60 }
 //       one random gun plus one random part for each of ITS slots (only parts made for that gun: forced
 //       foreign parts glitched, Carter 2026-12-04). Needs io.gun({ weapon, mods, ammo }) (the F4SE mod).
@@ -89,11 +92,16 @@ class ConsoleRunner {
       return `+${Math.round(ms / 1000)}s (${Math.round((cur.until - now) / 1000)}s left)`;
     }
     const off = fill(t.off, v, pick);
+    const on = fill(t.on, v, pick);
     const label = String(t.label || act.label || key).toUpperCase();
-    const entry = { until: now + ms, off, timer: null, label, event: t.event || '' };
+    const group = t.group || '', priority = Number(t.priority) || 0;
+    const entry = { until: now + ms, on, off, timer: null, label, event: t.event || '', group, priority };
     entry.timer = this.io.setTimer(() => this.endTimed(key), ms);
+    // Effects in one group change the same thing (freeze and super speed both set the run speed). A stronger
+    // one that is already on wins: this one's "on" waits, and runs when that one ends (see endTimed).
+    const top = this.groupTop(group, key);
     this.timed.set(key, entry);
-    this.queue(fill(t.on, v, pick));
+    if (!top || priority >= top.priority) this.queue(on);
     this.tellEvent(entry.event, true);
     this.tellTimer(key, label, ms / 1000);
     return `on for ${Math.round(ms / 1000)}s`;
@@ -103,9 +111,21 @@ class ConsoleRunner {
     const e = this.timed.get(key);
     if (!e) return;
     this.timed.delete(key);
-    this.queue(e.off);
+    // Another effect of the same group is still on: give it back control instead of undoing everything
+    // (2.4.2: freeze ending used to cancel a running super speed, and speed ending used to unfreeze him).
+    const top = this.groupTop(e.group, key);
+    if (!top) this.queue(e.off);
+    else if (e.priority >= top.priority) this.queue(top.on);
     this.tellEvent(e.event, false);
     this.tellTimer(key, e.label, 0);
+  }
+
+  // The strongest other running effect in this group (null if none).
+  groupTop(group, exceptKey) {
+    if (!group) return null;
+    let top = null;
+    for (const [k, e] of this.timed) if (k !== exceptKey && e.group === group && (!top || e.priority > top.priority)) top = e;
+    return top;
   }
 
   // A timed effect the mod runs itself ("event": "jail"): told on at the start, off at the end.

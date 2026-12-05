@@ -2,7 +2,7 @@
 includes("lib/commonlibf4")
 
 set_project("BlumMods.Fallout4")
-set_version("2.4.1")
+set_version("2.4.2")
 set_languages("c++23")
 set_warnings("allextra")
 add_rules("mode.releasedbg")

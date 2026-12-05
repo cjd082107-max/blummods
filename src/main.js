@@ -180,6 +180,10 @@ function localOrigin(origin) {
   if (!origin || origin === 'null' || origin.startsWith('file:')) return true;
   try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname) || /^(app|absolute|obs):/.test(origin); } catch { return false; }
 }
+function modOrigin(origin) {
+  if (!origin) return true;
+  try { const u = new URL(origin); return /^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname); } catch { return false; }
+}
 let server, modWss, overlayWss;
 const mods = new Map(); // ws -> { game }
 let lastModHello = 0;
@@ -195,8 +199,10 @@ function startServer() {
   modWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   overlayWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
   server.on('upgrade', (req, sock, head) => {
-    if (!localOrigin(req.headers.origin)) return sock.destroy();
     const target = req.url.startsWith('/overlay') ? overlayWss : req.url.startsWith('/mods') || req.url === '/' ? modWss : null;
+    // Game mods are programs: no Origin at all (or a page on this PC). "null" and file: are refused there, because a
+    // website can send Origin "null" from a sandboxed frame and would then get the gift feed and a mod slot.
+    if (!(target === modWss ? modOrigin(req.headers.origin) : localOrigin(req.headers.origin))) return sock.destroy();
     if (!target) return sock.destroy();
     target.handleUpgrade(req, sock, head, (ws) => target.emit('connection', ws, req));
   });
@@ -619,7 +625,7 @@ function cleanManifest(m) {
       popup: a.popup && typeof a.popup.text === 'string' ? { text: str(a.popup.text, 80), tone: ['good', 'bad', 'multiplier'].includes(a.popup.tone) ? a.popup.tone : 'good' } : null,
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
-        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off), event: /^[a-z_]{1,20}$/i.test(a.timed.event || '') ? a.timed.event : '' } : null,
+        timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off), event: /^[a-z_]{1,20}$/i.test(a.timed.event || '') ? a.timed.event : '', group: str(a.timed.group, 20).replace(/[^\w]/g, ''), priority: num(a.timed.priority, 0, 0, 100) } : null,
         gun: cleanGun(a.gun), custom: cleanCustom(a.custom),
       } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),
@@ -632,11 +638,12 @@ function loadManifest() { try { pluginManifest = cleanManifest(JSON.parse(fs.rea
 // Saved rules that still use an old id are moved to the new action, and renamed when the name was the automatic "Gift → Action".
 function migrateAliases() {
   let changed = false;
-  for (const r of data.rules || []) {
-    const g = data.games.find((x) => x.id === r.gameId);
+  for (const r of Array.isArray(data.rules) ? data.rules : []) {
+    if (!r || !Array.isArray(r.actions)) continue;
+    const g = (data.games || []).find((x) => x.id === r.gameId);
     const acts = (g && modloader.pluginFor(g, pluginManifest)?.actions) || [];
-    for (const a of r.actions || []) {
-      if (a.kind !== 'game' || acts.some((x) => x.id === a.action)) continue;
+    for (const a of r.actions) {
+      if (!a || a.kind !== 'game' || acts.some((x) => x.id === a.action)) continue;
       const to = acts.find((x) => (x.aliases || []).includes(a.action));
       if (!to) continue;
       a.action = to.id; changed = true;

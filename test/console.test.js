@@ -96,6 +96,26 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   assert.strictEqual(r.runs[0][0], 'player.setav speedmult 0');
   assert.strictEqual(r.runs[1][0], 'player.setav speedmult 100');
 
+  // freeze during super speed: frozen at once, and when the freeze ends he is fast again (not back to 100)
+  const speeds = (runs) => runs.flat().filter((l) => l.startsWith('player.setav speedmult'));
+  r = rig(); c = new ConsoleRunner(r.io);
+  c.run(act('super_speed'), { seconds: 20 }); await settle();
+  r.advance(2000); c.run(act('freeze'), { seconds: 5 }); await settle();
+  r.advance(5000); await settle();
+  assert.deepStrictEqual(speeds(r.runs), ['player.setav speedmult 250', 'player.setav speedmult 0', 'player.setav speedmult 250']);
+  r.advance(13000); await settle();
+  assert.deepStrictEqual(speeds(r.runs).slice(-1), ['player.setav speedmult 100'], 'normal when speed ends too');
+  // super speed during a freeze: he stays frozen; speed ending doesn't unfreeze him; the freeze ending lets speed work
+  r = rig(); c = new ConsoleRunner(r.io);
+  c.run(act('freeze'), { seconds: 10 }); await settle();
+  r.advance(1000); c.run(act('super_speed'), { seconds: 3 }); await settle();
+  r.advance(3000); await settle();
+  assert.deepStrictEqual(speeds(r.runs), ['player.setav speedmult 0'], 'still frozen');
+  r.advance(6000); await settle();
+  assert.deepStrictEqual(speeds(r.runs), ['player.setav speedmult 0', 'player.setav speedmult 100']);
+  // the jail is built where he stands: no teleport, no console lines
+  assert.ok(!/teleport/i.test(act('jail').desc));
+
   // every Fallout 4 action fills to safe lines
   r = rig(); c = new ConsoleRunner(r.io);
   for (const a of fo4.actions) { if (!a.timed && !a.custom) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }

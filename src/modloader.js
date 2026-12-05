@@ -35,8 +35,10 @@ async function installPlugin(game, entry, fetchFn) {
   if (!entry.sha256 || crypto.createHash('sha256').update(buf).digest('hex') !== entry.sha256) throw new Error('Plugin download was damaged');
   if (buf.length > 20 * 1024 * 1024) throw new Error('Plugin download is too large');
   fs.mkdirSync(pluginDir(game, entry), { recursive: true });
-  try { fs.writeFileSync(path.join(pluginDir(game, entry), entry.file), buf); }
-  catch (e) { throw new Error(/EPERM|EACCES|EBUSY/.test(e.code || '') ? 'the game is running, close it to update its plugin' : e.message); }
+  // Written next to it first, then swapped in, so a crash or full disk never leaves a half-written DLL for the game to load.
+  const dest = path.join(pluginDir(game, entry), entry.file), tmp = dest + '.download';
+  try { fs.writeFileSync(tmp, buf); fs.renameSync(tmp, dest); }
+  catch (e) { try { fs.rmSync(tmp, { force: true }); } catch {} throw new Error(/EPERM|EACCES|EBUSY/.test(e.code || '') ? 'the game is running, close it to update its plugin' : e.message); }
   fs.writeFileSync(path.join(pluginDir(game, entry), entry.file + '.version'), entry.version);
 }
 
