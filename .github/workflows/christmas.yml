@@ -1,0 +1,45 @@
+# Builds the Fallout 4 Christmas add-on (BlumMods.Christmas.dll) as a downloadable artifact only. It is installed
+# by hand on Carter's PC (plugins/fallout-4/christmas/install.ps1); it is NOT published to the "plugins" release, so the
+# app never ships or updates it.
+name: Christmas add-on
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/fallout-4/christmas/f4se/**', '.github/workflows/christmas.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+      - name: Get CommonLibF4 (same commit as the main plugin)
+        shell: bash
+        run: |
+          git clone https://github.com/libxse/commonlibf4 plugins/fallout-4/christmas/f4se/lib/commonlibf4
+          git -C plugins/fallout-4/christmas/f4se/lib/commonlibf4 checkout 5bf0ee911e9a4218638617271940cc4103a52e97
+          git -C plugins/fallout-4/christmas/f4se/lib/commonlibf4 submodule update --init --recursive
+      - name: Build
+        working-directory: plugins/fallout-4/christmas/f4se
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! { xmake f -p windows -a x64 -m releasedbg --toolchain=msvc -y && xmake -y; } 2>&1 | tee build.log; then
+            errs=$(grep -iE "error|fatal|cannot|failed|not found" build.log | head -60 | cut -c1-500 | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=christmas build errors::$errs"
+            exit 1
+          fi
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          find plugins/fallout-4/christmas/f4se/build -name 'BlumMods.Christmas.dll' -exec cp {} out/ \;
+          test -f out/BlumMods.Christmas.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: christmas
+          path: out/BlumMods.Christmas.dll
