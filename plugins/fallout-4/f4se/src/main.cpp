@@ -11,12 +11,14 @@
 // Messages from the app:
 //   {"type":"lines","lines":["player.placeatme 001423AD 1 300 0", ...]}
 //   {"type":"timer","key":"god","label":"INVINCIBILITY","seconds":30}   (seconds 0 = remove)
+//   {"type":"buffs","on":["speed","god"],"freeze":0,"jail":0}  (the switches that are on; sent on every change and connect)
+//   {"type":"freeze","on":1}   {"type":"jail","on":1}
 //   {"type":"gun","weapon":"0001F669","mods":["000F1E37", ...],"ammo":60,"name":"","tweak":{...}}  (random / custom gun, equipped)
 // Messages to the app: {"type":"hello",...} and {"type":"log","text":"..."}.
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.4.9";
+	constexpr auto PLUGIN_VERSION = "2.5.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -759,9 +761,12 @@ namespace
 		Say("Jail: cage built around him");
 	}
 
+	void BuffsSoon(bool god);  // below: god mode is on while he is jailed
+
 	void JailStart()
 	{
 		g_jailWanted = true;
+		BuffsSoon(true);
 		WhenReady("Jail", []() {
 			auto player = RE::PlayerCharacter::GetSingleton();
 			auto cell = player ? player->GetParentCell() : nullptr;
@@ -868,6 +873,7 @@ namespace
 	void JailEnd()
 	{
 		g_jailWanted = false;
+		BuffsSoon(true);
 		// May wait up to 10 minutes for a loading screen; the cleanup must not be lost.
 		WhenReady("Jail release", []() {
 			std::scoped_lock l{ g_jailLock };
@@ -978,6 +984,133 @@ namespace
 		WhenReady("Notice", [text = std::move(text)]() { RE::SendHUDMessage::ShowHUDMessage(text.c_str(), "", false, false); }, 40);
 	}
 
+	// ---------- buff switches: super speed, infinite stamina, super strength, invincible (2.5.0) ----------
+	// Carter 2026-12-07: buffs stayed on for good. They were timers that ran "modav +X" at the start and
+	// "modav -X" at the end, and god mode was "tgm" (a toggle) both times. modav is stored in the save, so a game
+	// restart, a reload or a disconnect between the two left the +X in for ever (or stacked it), and an "off" tgm
+	// that arrived after a restart (god mode had already gone) switched god mode back ON.
+	// Now each buff is a switch (the gift turns it on, the same gift again turns it off) and this mod sets EXACT
+	// values: it reads what is really on the player and changes only the difference, so running it twice changes
+	// nothing, and a buff left in an old save is taken off when the app says it is off. Checked when the app says
+	// anything, after every load, and every 5 seconds. The app sends the whole state each time the mod connects.
+	std::atomic<bool> g_wantSpeed{ false }, g_wantStamina{ false }, g_wantStrength{ false }, g_wantGod{ false }, g_frozen{ false };
+	std::mutex               g_switchLock;
+	std::vector<std::string> g_switchLabels;  // labels of the switches that are ON, for the screen
+	bool                     g_buffsHeard = false;  // the app has sent its state since the game started
+
+	std::map<std::string, int> g_fixes;  // corrections per value since the last load (a runaway guard)
+
+	constexpr float AP_BOOST = 10000.0f, CARRY_BOOST = 100000.0f, STRENGTH_BOOST = 50.0f, FAST = 250.0f;
+
+	// How many "boosts" are on the player for this value (modifiers only, so perks / level / SPECIAL don't count):
+	// 0 if far below one boost, else the nearest whole number (two stacked +10000 = 2).
+	long long Boosts(RE::PlayerCharacter* p, RE::ActorValueInfo* av, float unit)
+	{
+		auto& o = static_cast<RE::ActorValueOwner&>(*p);
+		const float extra = o.GetModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, *av) + o.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, *av);
+		if (!std::isfinite(extra) || extra < unit * 0.8f) return 0;
+		return std::llround(extra / unit);
+	}
+
+	float GameSetting(const char* name)
+	{
+		auto gs = RE::GameSettingCollection::GetSingleton();
+		auto s = gs ? gs->GetSetting(name) : nullptr;
+		return s && s->GetType() == RE::Setting::SETTING_TYPE::kFloat ? s->GetFloat() : -1.0f;
+	}
+
+	// Game thread. Makes the player match the switches. god: also put god mode right (on events and loads only, so
+	// a "tgm" Carter types himself lasts until the next switch / load).
+	void SetBuffs(bool god)
+	{
+		auto p = RE::PlayerCharacter::GetSingleton();
+		auto avs = RE::ActorValue::GetSingleton();
+		if (!p || !avs) return;
+		std::vector<std::string> lines, did;
+		// Changed straight on the permanent modifier (the same one Boosts reads), never typed as modav, so what is
+		// read and what is changed always agree. At most 4 corrections per value per load: if the game ever didn't
+		// take a change, it is logged instead of being added again and again.
+		auto boost = [&](RE::ActorValueInfo* av, const char* name, float unit, bool want) {
+			if (!av) return;
+			const long long have = Boosts(p, av, unit), need = want ? 1 : 0;
+			if (have == need) return;
+			int& n = g_fixes[name];
+			if (n >= 4) { if (n++ == 4) Say(std::format("Buffs: {} didn't change after 4 tries, leaving it alone until the next load", name)); return; }
+			++n;
+			static_cast<RE::ActorValueOwner&>(*p).ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, *av, static_cast<float>(need - have) * unit);
+			did.push_back(std::format("{} {}x -> {}x", name, have, need));
+		};
+		boost(avs->actionPoints, "actionpoints", AP_BOOST, g_wantStamina);
+		boost(avs->carryWeight, "carryweight", CARRY_BOOST, g_wantStrength);
+		boost(avs->strength, "strength", STRENGTH_BOOST, g_wantStrength);
+
+		// Run speed is an exact value: frozen 0, fast 250, else 100. Only put back to 100 if it is one of ours.
+		if (avs->speedMult) {
+			const float base = static_cast<RE::ActorValueOwner&>(*p).GetBaseActorValue(*avs->speedMult);
+			const float target = g_frozen ? 0.0f : g_wantSpeed ? FAST : 100.0f;
+			const bool ours = std::fabs(base) < 0.5f || std::fabs(base - FAST) < 0.5f;
+			if (std::fabs(base - target) > 0.5f && (target != 100.0f || ours)) {
+				lines.push_back(std::format("player.setav speedmult {:.0f}", target));
+				lines.push_back("player.modav carryweight 1");  // makes the new speed take effect
+				lines.push_back("player.modav carryweight -1");
+				did.push_back(std::format("speedmult {:.0f} -> {:.0f}", base, target));
+			}
+		}
+
+		// Knock-back: game settings live only until the game closes, so they are set again whenever needed.
+		const float biped = GameSetting("fGameplayImpulseMultBiped"), scale = GameSetting("fGameplayImpulseScale");
+		if (g_wantStrength) {
+			if (biped >= 0 && biped != 40.0f) lines.push_back("setgs fGameplayImpulseMultBiped 40");
+			if (scale >= 0 && scale != 40.0f) lines.push_back("setgs fGameplayImpulseScale 40");
+		} else {
+			if (biped == 40.0f) lines.push_back("setgs fGameplayImpulseMultBiped 0.6");
+			if (scale == 40.0f) lines.push_back("setgs fGameplayImpulseScale 5");
+		}
+
+		// God mode: on while Invincible is on or he is jailed. Read first, so tgm is only typed to change it.
+		const bool wantGod = g_wantGod || g_jailWanted;
+		if (god || (wantGod && !p->IsGodMode())) {
+			if (p->IsGodMode() != wantGod) {
+				lines.push_back("tgm");
+				did.push_back(wantGod ? "god mode on" : "god mode off");
+			}
+		}
+		if (!lines.empty()) Console(lines);
+		if (!did.empty()) {
+			std::string text;
+			for (const auto& d : did) text += (text.empty() ? "" : ", ") + d;
+			Say("Buffs: " + text);
+		}
+	}
+
+	// From any thread: set the buffs at the next safe moment (waits for a loading screen, up to 10 minutes).
+	void BuffsSoon(bool god)
+	{
+		WhenReady("Buffs", [god]() { SetBuffs(god); }, 2400);
+	}
+
+	// A new state from the app: remember it, pop up what changed ("SUPER SPEED: ON"), then set the buffs.
+	void SetSwitches(const std::vector<std::string>& on)
+	{
+		static const std::array<std::pair<const char*, std::atomic<bool>*>, 4> KEYS{ { { "speed", &g_wantSpeed }, { "stamina", &g_wantStamina }, { "strength", &g_wantStrength }, { "god", &g_wantGod } } };
+		static const std::map<std::string, std::string> NAMES{ { "speed", "SUPER SPEED" }, { "stamina", "INFINITE STAMINA" }, { "strength", "SUPER STRENGTH" }, { "god", "INVINCIBLE" } };
+		std::vector<std::string> changes;
+		bool first;
+		{
+			std::scoped_lock l{ g_switchLock };
+			first = !g_buffsHeard;
+			g_buffsHeard = true;
+			g_switchLabels.clear();
+			for (const auto& [key, flag] : KEYS) {
+				const bool want = std::find(on.begin(), on.end(), key) != on.end();
+				if (want) g_switchLabels.push_back(NAMES.at(key));
+				if (flag->exchange(want) != want || (first && want)) changes.push_back(NAMES.at(key) + (want ? ": ON" : ": OFF"));
+			}
+		}
+		for (auto& c : changes) Notify(std::move(c));
+		BuffsSoon(true);
+	}
+
 	// ---------- stream-friendly effects (Carter 2026-12-04: nukes made the whole screen white and shook it) ----------
 	void ToneDownEffects()
 	{
@@ -1047,6 +1180,10 @@ namespace
 				text += it->second.label + "  " + std::to_string(left);
 				++it;
 			}
+		}
+		{
+			std::scoped_lock l{ g_switchLock };
+			for (const auto& sw : g_switchLabels) { if (!text.empty()) text += "\n"; text += sw + "  ON"; }
 		}
 
 		if (g_fieldMenu.get() != menu.get() || !g_field.IsDisplayObject()) {
@@ -1131,8 +1268,17 @@ namespace
 				if (tick % 12 == 0 && g_inGame) F4SE::GetTaskInterface()->AddTask([]() { try { ReapplyTweaks(); } catch (...) {} });
 				if ((tick % 4 == 0 || g_travelling) && g_inGame && g_jailWanted) JailHold();  // every 0.25 s while travelling
 				if (tick % 4 == 2 && g_inGame && g_returning) ReturnHold();
-				bool any;
-				{ std::scoped_lock l{ g_timerLock }; any = !g_timers.empty(); }
+				if (tick % 20 == 10 && g_inGame) WhenReady("Buffs check", []() { SetBuffs(false); }, -1);  // every 5 s
+				std::vector<std::string> on;
+				{ std::scoped_lock l{ g_switchLock }; on = g_switchLabels; }
+				// Every minute while a switch is on: a pop-up that says which ("ON: SUPER SPEED, INVINCIBLE").
+				if (tick % 240 == 120 && g_inGame && !on.empty()) {
+					std::string text = "ON: ";
+					for (std::size_t i = 0; i < on.size(); ++i) text += (i ? ", " : "") + on[i];
+					Notify(std::move(text));
+				}
+				bool any = !on.empty();
+				{ std::scoped_lock l{ g_timerLock }; any = any || !g_timers.empty(); }
 				// Keep drawing until the field is really hidden (a draw skipped during a loading screen would
 				// otherwise leave the last number on screen).
 				if (any || g_fieldShown) F4SE::GetTaskInterface()->AddTask([]() { try { DrawTimers(); } catch (...) {} });
@@ -1169,6 +1315,17 @@ namespace
 			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), GetInt(json, "ammo", 60, 0, 1000), name, t);
 		} else if (type == "jail") {
 			if (GetNumber(json, "on", 0) > 0) JailStart(); else JailEnd();
+		} else if (type == "freeze") {
+			g_frozen = GetNumber(json, "on", 0) > 0;
+			BuffsSoon(false);
+		} else if (type == "buffs") {
+			// The whole state (every change, and every time we connect): switches, freeze and jail.
+			auto on = GetStringArray(json, "on");
+			if (on.size() > 20) on.resize(20);
+			g_frozen = GetNumber(json, "freeze", 0) > 0;
+			const bool jail = GetNumber(json, "jail", 0) > 0;
+			if (jail != g_jailWanted.load()) { if (jail) JailStart(); else JailEnd(); }
+			SetSwitches(on);
 		} else if (type == "timer") {
 			auto key = GetString(json, "key");
 			auto label = GetString(json, "label");
@@ -1203,6 +1360,8 @@ namespace
 		if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
 			g_inGame = true;
 			JailAfterLoad();  // put back anything a jail switched, unless he is still jailed
+			// The loaded save may hold buffs (or old stuck ones from before 2.5.0): make it match the switches.
+			WhenReady("Buffs after load", []() { g_fixes.clear(); SetBuffs(true); }, 2400);
 			try { ReapplyTweaks(); } catch (...) {}
 		}
 		if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {

@@ -18,6 +18,11 @@
 //       the strongest remaining one's "on" runs again instead of the "off" (freeze beats super speed).
 //       optional "shared": true -> the group is one switch several effects hold (god mode for Invincible and
 //       Jail): "on" runs when the first starts, "off" when the last ends.
+//   "toggle": { "key": "speed", "label": "SUPER SPEED", "on": [...], "off": [...] }
+//       a switch (Carter 2026-12-07): one gift turns it ON, the next gift of that action turns it OFF. With the
+//       F4SE mod, io.switches(state) sends the whole state ({ on: ["speed", ...], freeze, jail }) and the mod sets
+//       exact values, so nothing stacks and a lost message can't leave a buff stuck: the app sends the state again
+//       whenever the mod (re)connects. Without the mod (plain console), "on" / "off" lines run instead.
 //   "timeoff": { "key": "jail", "param": "seconds" }
 //       takes that many seconds off a running timed effect; at 0 it ends normally (Take time off jail).
 //   "gun": { "guns": [{ "weapon": "00004822", "name": "10mm", "parts": { "receiver": [...], "barrel": [...] } }], "ammo": 60 }
@@ -50,12 +55,14 @@ class ConsoleRunner {
     this.pending = [];
     this.busy = false;
     this.timed = new Map(); // key -> { until, timer, off }
+    this.switches = new Map(); // toggle key -> label, for the switches that are ON
   }
 
   // Runs one game action. Returns a short description for the feed.
   run(act, params) {
     const v = paramValues(act, params);
     const pick = act.pick && act.pick.length ? act.pick[Math.floor(this.io.random() * act.pick.length) % act.pick.length] : '';
+    if (act.toggle) return this.runToggle(act.toggle, act.id);
     if (act.timed) return this.runTimed(act, v, pick);
     if (act.timeoff) return this.runTimeOff(act.timeoff, v);
     if (act.gun && act.gun.guns && act.gun.guns.length && this.io.gun) return this.runGun(act.gun);
@@ -113,6 +120,32 @@ class ConsoleRunner {
     this.tellEvent(entry.event, true);
     this.tellTimer(key, label, ms / 1000);
     return `on for ${Math.round(ms / 1000)}s`;
+  }
+
+  runToggle(t, id) {
+    const key = t.key || id;
+    const on = !this.switches.has(key);
+    const label = String(t.label || key).toUpperCase();
+    if (on) this.switches.set(key, label); else this.switches.delete(key);
+    if (this.io.switches) this.tellSwitches();
+    else this.queue(fill(on ? t.on : t.off, {}, ''));
+    return on ? 'ON' : 'OFF';
+  }
+
+  // Everything the mod must match: the switches that are on, and whether he is frozen / jailed.
+  state() {
+    const on = [...this.switches.keys()];
+    const event = (name) => [...this.timed.values()].some((e) => e.event === name);
+    return { on, labels: on.map((k) => this.switches.get(k)), freeze: event('freeze'), jail: event('jail') };
+  }
+
+  tellSwitches() { try { if (this.io.switches) this.io.switches(this.state()); } catch (e) { this.io.log(`Switches failed: ${e.message}`, 'warn'); } }
+
+  // The mod (re)connected: send it everything again (switches, freeze, jail and the countdowns).
+  resync() {
+    this.tellSwitches();
+    const now = this.io.now();
+    for (const [key, e] of this.timed) this.tellTimer(key, e.label, (e.until - now) / 1000);
   }
 
   // "Take time off jail": shortens a running timed effect. At 0 it ends the normal way (endTimed).

@@ -213,7 +213,7 @@ function startServer() {
     ws.on('message', (m) => {
       try {
         const msg = JSON.parse(m.toString());
-        if (msg.type === 'hello') { lastModHello = Date.now(); mods.set(ws, { game: String(msg.game || 'Mod').slice(0, 60) }); modsStatus(); log(`${msg.game} connected${msg.plugin ? ` (plugin v${msg.plugin})` : ''}`, 'good'); }
+        if (msg.type === 'hello') { lastModHello = Date.now(); mods.set(ws, { game: String(msg.game || 'Mod').slice(0, 60) }); modsStatus(); log(`${msg.game} connected${msg.plugin ? ` (plugin v${msg.plugin})` : ''}`, 'good'); resyncMod(ws); }
         else if (msg.type === 'log') log(`[${mods.get(ws)?.game}] ${String(msg.text || '').slice(0, 300)}`);
         else if (msg.type === 'jail') jailBox(ws, msg);
       } catch { /* ignore */ }
@@ -344,6 +344,13 @@ function cleanCustom(list) {
   return out.length ? out : null;
 }
 
+// A game mod (re)connected (game restart, reload, app restart): it gets the whole state again, so a switch, freeze or
+// jail that changed while it was away can't stay stuck (Carter 2026-12-07: buffs stayed on after a game restart).
+function resyncMod(ws) {
+  if (consoleRunner && consoleRunner.io.switches) return consoleRunner.resync();
+  try { ws.send(JSON.stringify({ type: 'buffs', on: [], labels: [], freeze: 0, jail: 0 })); } catch { /* closed */ }
+}
+
 function consoleRunnerFor(game, entry) {
   if (consoleRunner && consoleGameId === game.id) return consoleRunner;
   if (consoleRunner) consoleRunner.clearTimed();
@@ -355,6 +362,7 @@ function consoleRunnerFor(game, entry) {
       write: async (lines) => toMod({ type: 'lines', lines }),
       timer: (key, label, seconds) => { if (mods.size) broadcast(modWss, { type: 'timer', key, label, seconds }); },
       event: (name, on) => toMod({ type: name, on: on ? 1 : 0 }),
+      switches: (st) => toMod({ type: 'buffs', on: st.on, labels: st.labels, freeze: st.freeze ? 1 : 0, jail: st.jail ? 1 : 0 }),
       gun: (g) => toMod({ type: 'gun', weapon: g.weapon, mods: g.mods, ammo: g.ammo, name: g.name || '', tweak: g.tweak || null }),
       now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
       random: Math.random, log,
@@ -626,6 +634,7 @@ function cleanManifest(m) {
       ...(isConsole(g) ? {
         commands: lines(a.commands), choices: (Array.isArray(a.choices) ? a.choices : []).slice(0, 50).map((c) => lines(c)).filter((c) => c.length), pick: (Array.isArray(a.pick) ? a.pick : []).slice(0, 100).map((x) => str(x, 40)).filter((x) => /^[\w.]{1,40}$/.test(x)),
         timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off), event: /^[a-z_]{1,20}$/i.test(a.timed.event || '') ? a.timed.event : '', group: str(a.timed.group, 20).replace(/[^\w]/g, ''), priority: num(a.timed.priority, 0, 0, 100), shared: a.timed.shared === true } : null,
+        toggle: a.toggle && typeof a.toggle === 'object' && /^\w{1,40}$/.test(a.toggle.key || '') ? { key: a.toggle.key, label: str(a.toggle.label, 40), on: lines(a.toggle.on), off: lines(a.toggle.off) } : null,
         timeoff: a.timeoff && typeof a.timeoff === 'object' && /^\w{1,40}$/.test(a.timeoff.key || '') ? { key: a.timeoff.key, param: /^\w{1,40}$/.test(a.timeoff.param || '') ? a.timeoff.param : 'seconds' } : null,
         gun: cleanGun(a.gun), custom: cleanCustom(a.custom),
       } : {}),

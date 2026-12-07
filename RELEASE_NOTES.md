@@ -1,3 +1,4 @@
+Fallout 4: Super speed, Infinite stamina, Super strength and Invincible are now on/off switches (gift once = ON, again = OFF, shown in Fallout's pop-up). The mod sets exact values and re-checks after every load and reconnect, so a buff can no longer get stuck, and buffs stuck in an old save are cleared when you load it.
 Fallout 4: timed events (jail, invincible, freeze, super speed...) count down in Fallout's own pop-up: every 10 seconds and at 5 seconds.
 Fallout 4: spawned enemies always show up: if one doesn't appear in front of you, it is spawned right on you instead (and the mod's log says what happened).
 Fallout 4: if the jail teleport doesn't start, the cage is built on you right away (no 20-second wait), and when that jail ends the cage just disappears.

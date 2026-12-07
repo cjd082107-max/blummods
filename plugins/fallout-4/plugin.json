@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.4.9",
+  "version": "2.5.0",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -291,19 +291,10 @@
       "timed": {
         "param": "seconds",
         "key": "freeze",
-        "on": [
-          "player.setav speedmult 0",
-          "player.modav carryweight 1",
-          "player.modav carryweight -1"
-        ],
-        "off": [
-          "player.setav speedmult 100",
-          "player.modav carryweight 1",
-          "player.modav carryweight -1"
-        ],
+        "on": [],
+        "off": [],
         "label": "FROZEN",
-        "group": "speedmult",
-        "priority": 2
+        "event": "freeze"
       },
       "popup": {
         "text": "FROZEN {seconds}s",
@@ -333,14 +324,8 @@
         "key": "jail",
         "label": "JAIL",
         "event": "jail",
-        "on": [
-          "tgm"
-        ],
-        "off": [
-          "tgm"
-        ],
-        "group": "god",
-        "shared": true
+        "on": [],
+        "off": []
       },
       "popup": {
         "text": "JAILED {seconds}s",
@@ -405,150 +390,68 @@
       "label": "Invincible",
       "category": "Helps",
       "icon": "🛡️",
-      "desc": "The streamer can't be hurt for this many seconds (god mode). More gifts add more time.",
-      "params": [
-        {
-          "id": "seconds",
-          "name": "Time",
-          "label": "seconds",
-          "default": 30,
-          "min": 1,
-          "max": 600,
-          "step": 1
-        }
-      ],
-      "timed": {
-        "param": "seconds",
-        "key": "god",
-        "on": [
-          "tgm"
-        ],
-        "off": [
-          "tgm"
-        ],
-        "label": "INVINCIBILITY",
-        "group": "god",
-        "shared": true
-      },
+      "desc": "A switch: the gift turns god mode ON (the streamer can't be hurt), and the same gift again turns it OFF. Fallout shows \"INVINCIBLE: ON\" / \"OFF\" in its top-left pop-up.",
+      "params": [],
       "popup": {
-        "text": "INVINCIBLE {seconds}s",
+        "text": "INVINCIBLE",
         "tone": "good"
       },
-      "commands": []
+      "commands": [],
+      "toggle": {
+        "key": "god",
+        "label": "INVINCIBLE"
+      }
     },
     {
       "id": "super_speed",
       "label": "Super speed",
       "category": "Helps",
       "icon": "⚡",
-      "desc": "The streamer runs about 2.5 times as fast for this many seconds. More gifts add more time.",
-      "params": [
-        {
-          "id": "seconds",
-          "name": "Time",
-          "label": "seconds",
-          "default": 30,
-          "min": 1,
-          "max": 300,
-          "step": 1
-        }
-      ],
-      "timed": {
-        "param": "seconds",
-        "key": "speed",
-        "label": "SUPER SPEED",
-        "on": [
-          "player.setav speedmult 250",
-          "player.modav carryweight 1",
-          "player.modav carryweight -1"
-        ],
-        "off": [
-          "player.setav speedmult 100",
-          "player.modav carryweight 1",
-          "player.modav carryweight -1"
-        ],
-        "group": "speedmult",
-        "priority": 1
-      },
+      "desc": "A switch: the gift turns super speed ON (about 2.5 times as fast), and the same gift again turns it OFF. A freeze still stops him while it is on.",
+      "params": [],
       "popup": {
-        "text": "SUPER SPEED {seconds}s",
+        "text": "SUPER SPEED",
         "tone": "good"
       },
-      "commands": []
+      "commands": [],
+      "toggle": {
+        "key": "speed",
+        "label": "SUPER SPEED"
+      }
     },
     {
       "id": "infinite_stamina",
       "label": "Infinite stamina",
       "category": "Helps",
       "icon": "🔋",
-      "desc": "Action Points (sprinting, VATS, power attacks) never run out for this many seconds. More gifts add more time.",
-      "params": [
-        {
-          "id": "seconds",
-          "name": "Time",
-          "label": "seconds",
-          "default": 30,
-          "min": 1,
-          "max": 600,
-          "step": 1
-        }
-      ],
-      "timed": {
-        "param": "seconds",
-        "key": "stamina",
-        "label": "INFINITE STAMINA",
-        "on": [
-          "player.modav actionpoints 10000"
-        ],
-        "off": [
-          "player.modav actionpoints -10000"
-        ]
-      },
+      "desc": "A switch: the gift turns infinite Action Points ON (sprinting, VATS, power attacks never run out), and the same gift again turns it OFF.",
+      "params": [],
       "popup": {
-        "text": "INFINITE STAMINA {seconds}s",
+        "text": "INFINITE STAMINA",
         "tone": "good"
       },
-      "commands": []
+      "commands": [],
+      "toggle": {
+        "key": "stamina",
+        "label": "INFINITE STAMINA"
+      }
     },
     {
       "id": "super_strength",
       "label": "Super strength",
       "category": "Helps",
       "icon": "💪",
-      "desc": "For this many seconds the streamer can carry almost anything, hits much harder, and knocks bodies a lot further. More gifts add more time.",
-      "params": [
-        {
-          "id": "seconds",
-          "name": "Time",
-          "label": "seconds",
-          "default": 30,
-          "min": 1,
-          "max": 300,
-          "step": 1
-        }
-      ],
-      "timed": {
-        "param": "seconds",
-        "key": "strength",
-        "label": "SUPER STRENGTH",
-        "on": [
-          "player.modav carryweight 100000",
-          "player.modav strength 50",
-          "setgs fGameplayImpulseMultBiped 40",
-          "setgs fGameplayImpulseScale 40"
-        ],
-        "off": [
-          "player.modav carryweight -100000",
-          "player.modav strength -50",
-          "setgs fGameplayImpulseMultBiped 0.6",
-          "setgs fGameplayImpulseScale 5"
-        ]
-      },
+      "desc": "A switch: the gift turns super strength ON (carry almost anything, hit much harder, knock bodies further), and the same gift again turns it OFF.",
+      "params": [],
       "popup": {
-        "text": "SUPER STRENGTH {seconds}s",
+        "text": "SUPER STRENGTH",
         "tone": "good"
       },
-      "commands": []
+      "commands": [],
+      "toggle": {
+        "key": "strength",
+        "label": "SUPER STRENGTH"
+      }
     },
     {
       "id": "random_gun",
