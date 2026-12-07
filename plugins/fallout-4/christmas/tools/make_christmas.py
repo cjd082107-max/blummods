@@ -215,8 +215,12 @@ def main():
     report = []
     next_id = [0x800]
 
+    # masters: Fallout4.esm, plus the Santa outfit's own plugin when we copy from it; our own forms use the next index
+    masters = ['Fallout4.esm'] + ([os.path.basename(santa)] if santa else [])
+    own = len(masters) << 24
+
     def new_id():
-        fid = 0x01000000 | next_id[0]
+        fid = own | next_id[0]
         next_id[0] += 1
         assert next_id[0] <= 0x1000, 'ESL is full'
         return fid
@@ -277,7 +281,7 @@ def main():
         add('LIGH', record('LIGH', fid, copy_subs(src, replace={'EDID': zstr(name), 'DATA': bytes(ld)})))
 
     # 0x804-0x80F are kept for the cosmetic Santa outfit (fixed ids the add-on knows); settlements start at 0x810
-    santa_ids = iter(range(0x01000804, 0x01000810))
+    santa_ids = iter(range(own | 0x804, own | 0x810))
     next_id[0] = 0x810
 
     # settlements
@@ -349,7 +353,7 @@ def main():
 
     # cosmetic Santa outfit
     if santa:
-        report += santa_copy(santa, lambda: next(santa_ids), add)
+        report += santa_copy(santa, lambda: next(santa_ids), add, masters)
 
     # file
     order = ['LIGH', 'ARMO', 'WTHR', 'SPGD', 'WRLD', 'ARMA']
@@ -363,7 +367,8 @@ def main():
     hedr = struct.pack('<fII', 1.0, count, next_id[0])
     tes4 = record('TES4', 0, [sr('HEDR', hedr), sr('CNAM', zstr('BlumMods')),
                               sr('SNAM', zstr('BlumMods Christmas theme for TikTok LIVE')),
-                              sr('MAST', zstr('Fallout4.esm')), sr('DATA', struct.pack('<Q', 0))], flags=0x201)
+                              *[part for m in masters for part in (sr('MAST', zstr(m)), sr('DATA', struct.pack('<Q', 0)))]],
+                    flags=0x201)
     os.makedirs(out_dir, exist_ok=True)
     open(os.path.join(out_dir, 'BlumModsChristmas.esl'), 'wb').write(tes4 + body)
 
@@ -410,7 +415,7 @@ def read_from_ba2(path, want):
     raise FileNotFoundError(want)
 
 
-def santa_copy(path, new_id, add):
+def santa_copy(path, new_id, add, masters):
     """Copies the Santa outfit's ARMO + ARMA records with a spare slot and no protection (filled in after the
     download is checked)."""
     raise NotImplementedError('santa: run after the outfit download has been inspected')

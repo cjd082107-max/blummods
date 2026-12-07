@@ -1,6 +1,6 @@
-# Builds the Fallout 4 Christmas add-on (BlumMods.Christmas.dll) as a downloadable artifact only. It is installed
-# by hand on Carter's PC (plugins/fallout-4/christmas/install.ps1); it is NOT published to the "plugins" release, so the
-# app never ships or updates it.
+# Builds the Fallout 4 Christmas add-on (BlumMods.Christmas.dll) and puts it on its own "christmas-addon" release.
+# It is installed by hand on Carter's PC (plugins/fallout-4/christmas/install.ps1). It is NOT in the "plugins" release,
+# so the app never ships or updates it.
 name: Christmas add-on
 on:
   push:
@@ -8,7 +8,7 @@ on:
     paths: ['plugins/fallout-4/christmas/f4se/**', '.github/workflows/christmas.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -43,3 +43,10 @@ jobs:
         with:
           name: christmas
           path: out/BlumMods.Christmas.dll
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view christmas-addon >/dev/null 2>&1 || gh release create christmas-addon --prerelease --target "$GITHUB_SHA" --title "Fallout 4 Christmas add-on" --notes "Installed by hand; not used by the app."
+          gh release upload christmas-addon out/BlumMods.Christmas.dll --clobber
