@@ -4,7 +4,7 @@
 includes("lib/commonlibf4")
 
 set_project("BlumMods.Christmas")
-set_version("1.0.0")
+set_version("1.0.1")
 set_languages("c++23")
 set_warnings("allextra")
 add_rules("mode.releasedbg")

@@ -17,7 +17,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "1.0.0";
+	constexpr auto PLUGIN_VERSION = "1.0.1";
 	constexpr auto ESL = "BlumModsChristmas.esl"sv;
 
 	// ids inside BlumModsChristmas.esl (see tools/make_christmas.py)
@@ -167,15 +167,17 @@ namespace
 	}
 
 	// ---------- lights ----------
-	bool OwnedByPlayer(RE::TESObjectREFR* bench)
+	// WorkshopScript.SetOwnedByPlayer(true) does SetActorOwner(player base). (Settler count is NOT a sign: Covenant,
+	// Bunker Hill, the farms... have people from the start; 1.0.0 lit those too.)
+	bool OwnedByPlayer(RE::TESObjectREFR* bench, Settlement& st)
 	{
-		if (auto owner = bench->GetOwner()) {
-			const auto id = owner->GetFormID();
-			if (id == PLAYER_FACTION || id == PLAYER_BASE) return true;
+		const auto owner = bench->GetOwner();
+		const auto id = owner ? owner->GetFormID() : 0;
+		if (st.state < 0) {
+			static auto pop = RE::TESForm::GetFormByID<RE::ActorValueInfo>(AV_WORKSHOP_POPULATION);
+			REX::INFO("{}: owner {:08X}, settlers {}", st.name, id, pop ? bench->GetActorValue(*pop) : -1.0F);
 		}
-		// settlers only live in settlements the player has taken over
-		static auto pop = RE::TESForm::GetFormByID<RE::ActorValueInfo>(AV_WORKSHOP_POPULATION);
-		return pop && bench->GetActorValue(*pop) > 0.0F;
+		return id == PLAYER_BASE || id == PLAYER_FACTION;
 	}
 
 	void SetEnabled(RE::TESObjectREFR* ref, bool on)
@@ -192,7 +194,7 @@ namespace
 			auto marker = EslForm<RE::TESObjectREFR>(st.marker);
 			auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(st.bench);
 			if (!marker || !bench) continue;
-			const bool on = want && OwnedByPlayer(bench);
+			const bool on = want && OwnedByPlayer(bench, st);
 			if (st.state == (on ? 1 : 0) && ((marker->GetFormFlags() & 0x800) == 0) == on) continue;
 			SetEnabled(marker, on);
 			if (st.state != (on ? 1 : 0)) REX::INFO("Lights {} at {}", on ? "on" : "off", st.name);
