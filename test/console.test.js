@@ -156,7 +156,9 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   const mg = act('random_big_gun');
   assert.ok(!mg.choices && mg.custom.length >= 10);
   for (const cg of mg.custom) assert.ok(cg.name && cg.mods.length && cg.tweak && /^[0-9A-F]{8}$/.test(cg.weapon), cg.name);
-  assert.ok(mg.custom.some((cg) => cg.name === 'Nuke Buckshot Pistol' && cg.tweak.projectile === '000E6B2F' && cg.tweak.projectiles >= 10));
+  // nuke guns stay small (2026-12-06 crashes after mass nukes): at most 2 nukes a shot (MIRV 1), fire rate at most 0.15x
+  for (const cg of mg.custom) if (['000E6B2F', '001C6BFE', '0017FCE4', '0010A33F'].includes(cg.tweak.projectile)) assert.ok((cg.tweak.projectiles || 1) <= (cg.tweak.projectile === '001C6BFE' ? 1 : 2) && (!cg.tweak.speed || cg.tweak.speed <= 0.15), cg.name);
+  assert.ok(mg.custom.some((cg) => cg.name === 'Nuke Buckshot Pistol' && cg.tweak.projectile === '000E6B2F' && cg.tweak.projectiles >= 1 && cg.tweak.projectiles <= 2));
   guns.length = 0; c.run(mg, {}); await settle();
   assert.strictEqual(guns.length, 1); assert.strictEqual(guns[0].name, mg.custom[mg.custom.length - 1].name); assert.ok(guns[0].tweak);
   // without the mod (console mode) the old lines still run

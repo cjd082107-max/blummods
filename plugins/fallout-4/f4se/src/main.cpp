@@ -18,7 +18,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.5.0";
+	constexpr auto PLUGIN_VERSION = "2.6.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -333,7 +333,9 @@ namespace
 					Say(std::format("Spawn: nothing new appeared for \"{}\" [cell {:08X}]", l, cell->GetFormID()));
 				}
 			}
-			REX::INFO("Ran {} line(s)", ran);
+			std::string what;
+			for (const auto& l : lines) { if (what.size() > 200) { what += " ..."; break; } what += (what.empty() ? "" : " ; ") + l; }
+			REX::INFO("Ran {} line(s): {}", ran, what);
 		});
 	}
 
@@ -415,8 +417,24 @@ namespace
 	}
 
 	// Sets the tweak on one gun's instance data. Safe to call again and again (absolute values).
-	void ApplyTweak(RE::TESObjectWEAP* weapon, RE::TESObjectWEAP::InstanceData* inst, const Tweak& t)
+	// 2.6.0: Carter's game crashed about three times on 2026-12-06 right after he got blown up. No crash log exists
+	// (F4SE writes none), but several custom guns fired mini-nukes in bulk: Nuke Buckshot 12 Fat Man nukes per shot,
+	// the Armageddon Minigun a stream of them, the MIRV pistol 8 nukes per MIRV. Many nukes at once is the classic way
+	// to crash Fallout 4 (explosions, debris and ragdolls). Nuke projectiles are now capped for every gun, including
+	// guns he already owns (their saved tweaks pass through here too): at most 2 per shot, firing at most 0.15x speed.
+	constexpr std::array<std::uint32_t, 4> NUKE_PROJECTILES{ 0x000E6B2F, 0x001C6BFE, 0x0017FCE4, 0x0010A33F };  // FatMan, MIRV, Liberty Prime bomb, nuke mine
+	Tweak SafeTweak(Tweak t)
 	{
+		if (std::find(NUKE_PROJECTILES.begin(), NUKE_PROJECTILES.end(), t.projectile) == NUKE_PROJECTILES.end()) return t;
+		const int most = t.projectile == 0x001C6BFE ? 1 : 2;
+		t.projectiles = std::clamp(t.projectiles, 0, most);
+		if (t.speed > 0.15f) t.speed = 0.15f;
+		return t;
+	}
+
+	void ApplyTweak(RE::TESObjectWEAP* weapon, RE::TESObjectWEAP::InstanceData* inst, const Tweak& tweak)
+	{
+		const Tweak t = SafeTweak(tweak);
 		if (!weapon || !inst || !t.Any()) return;
 		// 2.4.2: the ranged data and aim model can be shared by every gun of this type, so they are never changed in
 		// place: when they don't already hold our values, this gun gets its own copy with them. (2.4.1 remembered
@@ -1134,6 +1152,98 @@ namespace
 		REX::INFO("Toned down {} nuke explosion(s)", changed);
 	}
 
+	// ---------- always-on comfort settings (2.6.0, Carter 2026-12-07: "build the safest ones") ----------
+	// Only game settings (GMSTs): they live in memory, are never written into a save, and go back to normal the
+	// moment the plugin is gone. Nothing here touches quests, the player's stats or any record in a save.
+	// Each one can be switched off in Documents\My Games\Fallout4\F4SE\BlumMods.settings.txt (made on first run).
+	//   no_fall_damage=1        fJumpFallHeightMin 600 -> 100000 and fJumpFallVelocityMin 700 -> 100000 (player only;
+	//                           NPCs use their own *NPC settings)
+	//   carry_weight=1000       extra carry weight for everyone (fAVDCarryWeightBase 200 -> 200 + this), 0 = off
+	//   sprint_longer=1         sprinting uses half the Action Points (fSprintActionPointsDrainMult 12 -> 6)
+	//   vendor_restock_days=0   vendors restock after this many days (iDaysToRespawnVendor, normally 2), -1 = off
+	// Skipped on purpose: faster sprint (sprint speed is a movement record, not a setting, and editing it is riskier;
+	// Super speed already exists) and shorter loading screens (no setting makes loads shorter safely).
+	struct Comfort
+	{
+		bool noFall = true;
+		int  carry = 1000;
+		bool sprint = true;
+		int  restockDays = 0;
+	};
+
+	std::wstring SettingsFile()
+	{
+		std::wstring out;
+		PWSTR docs = nullptr;
+		if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
+			out = std::wstring(docs) + L"\\My Games\\Fallout4\\F4SE\\BlumMods.settings.txt";
+			CoTaskMemFree(docs);
+		}
+		return out;
+	}
+
+	Comfort LoadComfort()
+	{
+		Comfort c;
+		const auto file = SettingsFile();
+		if (file.empty()) return c;
+		std::ifstream in(file);
+		if (!in) {
+			std::ofstream out(file);
+			out << "# BlumMods comfort settings for Fallout 4. Change a value, then restart the game.\n"
+			       "# 1 = on, 0 = off.\n"
+			       "no_fall_damage=1\n"
+			       "# extra carry weight (0 = off)\n"
+			       "carry_weight=1000\n"
+			       "# sprinting uses half the Action Points\n"
+			       "sprint_longer=1\n"
+			       "# vendors restock after this many days (game default 2, -1 = leave the game's own)\n"
+			       "vendor_restock_days=0\n";
+			return c;
+		}
+		std::string line;
+		while (std::getline(in, line)) {
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			const auto eq = line.find('=');
+			if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+			const auto key = line.substr(0, eq);
+			int v = 0;
+			try { v = std::stoi(line.substr(eq + 1)); } catch (...) { continue; }
+			if (key == "no_fall_damage") c.noFall = v != 0;
+			else if (key == "carry_weight") c.carry = std::clamp(v, 0, 100000);
+			else if (key == "sprint_longer") c.sprint = v != 0;
+			else if (key == "vendor_restock_days") c.restockDays = std::clamp(v, -1, 30);
+		}
+		return c;
+	}
+
+	// Sets one game setting, logging old -> new the first time. Each value is a number we chose, so calling this
+	// again changes nothing.
+	void SetGameSetting(const char* name, float f, int i)
+	{
+		auto gs = RE::GameSettingCollection::GetSingleton();
+		auto s = gs ? gs->GetSetting(name) : nullptr;
+		if (!s) { REX::WARN("Comfort: no game setting {}", name); return; }
+		if (s->GetType() == RE::Setting::SETTING_TYPE::kFloat) {
+			if (s->GetFloat() == f) return;
+			REX::INFO("Comfort: {} {} -> {}", name, s->GetFloat(), f);
+			s->SetFloat(f);
+		} else if (s->GetType() == RE::Setting::SETTING_TYPE::kInt) {
+			if (s->GetInt() == i) return;
+			REX::INFO("Comfort: {} {} -> {}", name, s->GetInt(), i);
+			s->SetInt(i);
+		}
+	}
+
+	void ApplyComfort()
+	{
+		static const Comfort c = LoadComfort();
+		if (c.noFall) { SetGameSetting("fJumpFallHeightMin", 100000.0f, 0); SetGameSetting("fJumpFallVelocityMin", 100000.0f, 0); }
+		if (c.carry > 0) SetGameSetting("fAVDCarryWeightBase", 200.0f + static_cast<float>(c.carry), 0);
+		if (c.sprint) SetGameSetting("fSprintActionPointsDrainMult", 6.0f, 0);
+		if (c.restockDays >= 0) SetGameSetting("iDaysToRespawnVendor", 0.0f, c.restockDays);
+	}
+
 	void DrawTimers()
 	{
 		if (GameBusy()) return;  // never touch the HUD movie during a loading screen
@@ -1361,7 +1471,12 @@ namespace
 			g_inGame = true;
 			JailAfterLoad();  // put back anything a jail switched, unless he is still jailed
 			// The loaded save may hold buffs (or old stuck ones from before 2.5.0): make it match the switches.
-			WhenReady("Buffs after load", []() { g_fixes.clear(); SetBuffs(true); }, 2400);
+			WhenReady("Buffs after load", []() {
+				g_fixes.clear();
+				ApplyComfort();
+				Console({ "player.modav carryweight 1", "player.modav carryweight -1" });  // carry weight recalculated
+				SetBuffs(true);
+			}, 2400);
 			try { ReapplyTweaks(); } catch (...) {}
 		}
 		if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
@@ -1369,6 +1484,7 @@ namespace
 			if (started) return;
 			started = true;
 			try { ToneDownEffects(); } catch (...) {}
+			try { ApplyComfort(); } catch (...) {}
 			std::thread(ConnectionLoop).detach();
 			std::thread(TimerLoop).detach();
 			REX::INFO("BlumMods plugin {} ready", PLUGIN_VERSION);
@@ -1376,8 +1492,22 @@ namespace
 	}
 }
 
+// 2.6.0: F4SE starts a fresh log every launch, so a crash's log was gone by the time anyone looked. Before the log is
+// opened, the last three are kept: BlumMods.Fallout4.1.log is the session before this one (the one that crashed).
+static void KeepOldLogs()
+{
+	PWSTR docs = nullptr;
+	if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) return;
+	const std::wstring dir = std::wstring(docs) + L"\\My Games\\Fallout4\\F4SE\\";
+	CoTaskMemFree(docs);
+	auto name = [&](int n) { return dir + (n ? L"BlumMods.Fallout4." + std::to_wstring(n) + L".log" : std::wstring(L"BlumMods.Fallout4.log")); };
+	DeleteFileW(name(3).c_str());
+	for (int n = 2; n >= 0; --n) MoveFileExW(name(n).c_str(), name(n + 1).c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	KeepOldLogs();
 	F4SE::Init(a_f4se);
 	if (auto messaging = F4SE::GetMessagingInterface()) messaging->RegisterListener(OnF4SE);
 	REX::INFO("BlumMods plugin {} loaded", PLUGIN_VERSION);

@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.5.0",
+  "version": "2.6.0",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -1766,7 +1766,7 @@
           ],
           "tweak": {
             "projectile": "000E6B2F",
-            "projectiles": 12
+            "projectiles": 2
           },
           "ammo": 40
         },
@@ -1965,7 +1965,7 @@
           ],
           "tweak": {
             "projectile": "000E6B2F",
-            "speed": 0.5
+            "speed": 0.15
           },
           "ammo": 300
         },
