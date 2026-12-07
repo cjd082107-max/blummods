@@ -3,7 +3,7 @@ name: Plugins
 on:
   push:
     branches: [main]
-    paths: ['plugins/**', 'build/plugins-manifest.js', '.github/workflows/plugins.yml']
+    paths: ['plugins/**', '!plugins/fallout-4/christmas/**', 'build/plugins-manifest.js', '.github/workflows/plugins.yml']
   workflow_dispatch:
 permissions:
   contents: write
