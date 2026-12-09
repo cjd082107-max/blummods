@@ -18,7 +18,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.6.0";
+	constexpr auto PLUGIN_VERSION = "2.6.1";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -233,10 +233,20 @@ namespace
 	// the loading thread, not the game's main thread) and moved the player in the middle of the load. Now every
 	// game task first checks that a save is loaded and no loading screen is up; if the game is busy, the task
 	// waits (TimerLoop tries it again every quarter second) instead of running at a bad moment.
+	//
+	// 2.6.1 (crash 2026-12-08 18:56, and again at 19:00): after he died, the reload ran our queued tasks on ANOTHER
+	// thread (the log shows thread 7764 / 3896 instead of the game's 5156 / 29484), with no loading menu up yet, and
+	// they changed his stats and the HUD mid-load; both logs end right there. A task now only runs on the game's
+	// main thread (the one that loaded us), and never while he is dying or dead or his body isn't loaded. Otherwise
+	// it waits (RetryLater hands it back every quarter second) until the main thread runs it at a safe moment.
+	std::thread::id g_mainThread;
 	bool GameBusy()
 	{
+		if (std::this_thread::get_id() != g_mainThread) return true;
 		auto player = RE::PlayerCharacter::GetSingleton();
-		if (!player || !player->GetParentCell()) return true;
+		if (!player || !player->GetParentCell() || !player->Get3D()) return true;
+		const auto life = player->lifeState;  // 0 alive, 1 dying, 2 dead
+		if (life == 1 || life == 2) return true;
 		auto ui = RE::UI::GetSingleton();
 		return !ui || ui->GetMenuOpen(RE::BSFixedString("LoadingMenu"));
 	}
@@ -1507,6 +1517,7 @@ static void KeepOldLogs()
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	g_mainThread = std::this_thread::get_id();
 	KeepOldLogs();
 	F4SE::Init(a_f4se);
 	if (auto messaging = F4SE::GetMessagingInterface()) messaging->RegisterListener(OnF4SE);

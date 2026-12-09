@@ -1,3 +1,4 @@
+Fallout 4: fixes a crash after dying. The plugin ran its work during the reload, on the wrong thread. Now it only acts on the game's main thread, and never while you are dying, dead or loading.
 Fallout 4: no fall damage, +1000 carry weight, sprinting uses half the Action Points and vendors restock right away (all switchable in BlumMods.settings.txt); nuke guns are capped to stop crashes from mass nukes; the plugin keeps the logs of the last 3 game sessions.
 Fallout 4: Super speed, Infinite stamina, Super strength and Invincible are now on/off switches (gift once = ON, again = OFF, shown in Fallout's pop-up). The mod sets exact values and re-checks after every load and reconnect, so a buff can no longer get stuck, and buffs stuck in an old save are cleared when you load it.
 Fallout 4: timed events (jail, invincible, freeze, super speed...) count down in Fallout's own pop-up: every 10 seconds and at 5 seconds.
