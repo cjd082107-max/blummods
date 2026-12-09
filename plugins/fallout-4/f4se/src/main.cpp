@@ -18,7 +18,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.6.1";
+	constexpr auto PLUGIN_VERSION = "2.6.2";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -239,10 +239,15 @@ namespace
 	// they changed his stats and the HUD mid-load; both logs end right there. A task now only runs on the game's
 	// main thread (the one that loaded us), and never while he is dying or dead or his body isn't loaded. Otherwise
 	// it waits (RetryLater hands it back every quarter second) until the main thread runs it at a safe moment.
+	// Also: from the moment a load starts until 2 s after it has finished (F4SE's load messages only set this; all
+	// the work after a load waits for it), so nothing lands while the game is still settling.
 	std::thread::id g_mainThread;
+	std::atomic<long long> g_settledAt{ 0 };  // steady-clock ms when the game counts as settled; max while loading
+	long long NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 	bool GameBusy()
 	{
 		if (std::this_thread::get_id() != g_mainThread) return true;
+		if (NowMs() < g_settledAt.load()) return true;
 		auto player = RE::PlayerCharacter::GetSingleton();
 		if (!player || !player->GetParentCell() || !player->Get3D()) return true;
 		const auto life = player->lifeState;  // 0 alive, 1 dying, 2 dead
@@ -1474,10 +1479,12 @@ namespace
 	{
 		if (!a_msg) return;
 		if (a_msg->type == F4SE::MessagingInterface::kPreLoadGame) {
+			g_settledAt = std::numeric_limits<long long>::max();  // busy until the load is over
 			g_inGame = false;
 			JailForget();  // a jail from the old game must not touch the new one
 		}
 		if (a_msg->type == F4SE::MessagingInterface::kPostLoadGame || a_msg->type == F4SE::MessagingInterface::kNewGame) {
+			g_settledAt = NowMs() + 2000;  // a 2 s grace after the load
 			g_inGame = true;
 			JailAfterLoad();  // put back anything a jail switched, unless he is still jailed
 			// The loaded save may hold buffs (or old stuck ones from before 2.5.0): make it match the switches.
@@ -1487,7 +1494,7 @@ namespace
 				Console({ "player.modav carryweight 1", "player.modav carryweight -1" });  // carry weight recalculated
 				SetBuffs(true);
 			}, 2400);
-			try { ReapplyTweaks(); } catch (...) {}
+			// (custom gun tweaks come back with the 3-second ReapplyTweaks task, never from this handler)
 		}
 		if (a_msg->type == F4SE::MessagingInterface::kGameDataReady) {
 			static bool started = false;
