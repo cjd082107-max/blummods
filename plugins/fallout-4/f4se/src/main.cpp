@@ -5,8 +5,7 @@
 // parts, runs the timers). This plugin only:
 //   1. connects to the app at ws://127.0.0.1:21777/mods (like the BepInEx plugins),
 //   2. runs each line it is sent inside the game with Console::ExecuteCommand, which needs no open console,
-//   3. draws a countdown for timed events (invincibility, freeze, jail) on Fallout's own HUD, in its font and
-//      the player's HUD colour.
+//   3. counts down timed events (freeze, jail) in Fallout's own top-left pop-up (2.6.3: no HUD field any more),
 //
 // Messages from the app:
 //   {"type":"lines","lines":["player.placeatme 001423AD 1 300 0", ...]}
@@ -18,7 +17,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.6.2";
+	constexpr auto PLUGIN_VERSION = "2.6.3";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -977,40 +976,6 @@ namespace
 	std::mutex                   g_timerLock;
 	std::map<std::string, Timer> g_timers;  // key -> timer, in the order of their keys
 
-	std::uint32_t HudColor()
-	{
-		// The player's own HUD colour from Fallout4Prefs.ini ([Interface] iHUDColorR/G/B); default Pip-Boy green.
-		std::uint32_t r = 18, g = 255, b = 21;
-		PWSTR docs = nullptr;
-		if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
-			std::wstring ini = std::wstring(docs) + L"\\My Games\\Fallout4\\Fallout4Prefs.ini";
-			CoTaskMemFree(docs);
-			r = GetPrivateProfileIntW(L"Interface", L"iHUDColorR", (INT)r, ini.c_str());
-			g = GetPrivateProfileIntW(L"Interface", L"iHUDColorG", (INT)g, ini.c_str());
-			b = GetPrivateProfileIntW(L"Interface", L"iHUDColorB", (INT)b, ini.c_str());
-		}
-		return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
-	}
-
-	// Our TextField inside the HUD, and the HUDMenu it lives in. 2.4.2: the menu is held (a counted pointer), so if
-	// the HUD is ever rebuilt the old movie stays alive until our field in it is released first (2.4.1 kept only its
-	// address, so the field could outlive its movie). Both are made once and never freed, so nothing runs at exit.
-	Scaleform::GFx::Value&     g_field = *new Scaleform::GFx::Value();
-	Scaleform::Ptr<RE::IMenu>& g_fieldMenu = *new Scaleform::Ptr<RE::IMenu>();
-	std::string           g_fieldText;      // kept alive while Scaleform holds the pointer
-	std::atomic<bool>     g_fieldShown{ false };  // the countdown is on screen (TimerLoop keeps drawing until it is hidden)
-	// 2.3.0 made the field but Carter saw nothing (2026-12-04). An embedded-font TextField draws nothing when the
-	// font isn't in that movie, so if the text measures 0 wide we try the next font. Logged so the log shows which.
-	int                   g_fontTry = 0;
-	bool                  g_fieldChecked = false;
-	constexpr std::array<const char*, 3> TIMER_FONTS{ "$MAIN_Font_Bold", "$MAIN_Font", "$ConsoleFont" };
-
-	double NumberOf(Scaleform::GFx::Value& obj, const char* member)
-	{
-		Scaleform::GFx::Value v;
-		return obj.GetMember(member, &v) && v.IsNumber() ? v.GetNumber() : -1.0;
-	}
-
 	// Fallout's own top-left pop-up ("INVINCIBILITY: 30 seconds"). Always shows; used when a timer starts and ends.
 	void Notify(std::string text)
 	{
@@ -1287,99 +1252,13 @@ namespace
 			for (const auto& p : popups) RE::SendHUDMessage::ShowHUDMessage(p.c_str(), "", false, false);
 		}
 
-		auto ui = RE::UI::GetSingleton();
-		if (!ui) return;
-		auto menu = ui->GetMenu("HUDMenu"sv);
-		if (!menu || !menu->uiMovie) return;
-		auto& root = menu->uiMovie;  // GFx::Movie has GetVariable / CreateObject
-
-		// Build the text: one line per running timer.
-		std::string text;
-		{
-			std::scoped_lock l{ g_timerLock };
-			const auto now = std::chrono::steady_clock::now();
-			for (auto it = g_timers.begin(); it != g_timers.end();) {
-				auto left = std::chrono::duration_cast<std::chrono::seconds>(it->second.end - now).count() + 1;
-				if (left <= 0) { it = g_timers.erase(it); continue; }
-				if (!text.empty()) text += "\n";
-				text += it->second.label + "  " + std::to_string(left);
-				++it;
-			}
-		}
-		{
-			std::scoped_lock l{ g_switchLock };
-			for (const auto& sw : g_switchLabels) { if (!text.empty()) text += "\n"; text += sw + "  ON"; }
-		}
-
-		if (g_fieldMenu.get() != menu.get() || !g_field.IsDisplayObject()) {
-			if (text.empty()) { g_fieldShown = false; return; }
-			g_field = Scaleform::GFx::Value();  // let go of the old field while its movie is still held
-			g_fieldMenu = menu;
-			Scaleform::GFx::Value stage;
-			if (!root->GetVariable(&stage, "root") || !stage.IsDisplayObject()) return;
-			Scaleform::GFx::Value fmt;
-			root->CreateObject(&g_field, "flash.text.TextField");
-			root->CreateObject(&fmt, "flash.text.TextFormat");
-			if (!g_field.IsDisplayObject()) { REX::WARN("Could not make the HUD timer"); return; }
-			fmt.SetMember("font", Scaleform::GFx::Value(TIMER_FONTS[g_fontTry % TIMER_FONTS.size()]));
-			fmt.SetMember("size", Scaleform::GFx::Value(26.0));
-			fmt.SetMember("color", Scaleform::GFx::Value(HudColor()));
-			fmt.SetMember("align", Scaleform::GFx::Value("center"));
-			fmt.SetMember("letterSpacing", Scaleform::GFx::Value(1.5));
-			g_field.SetMember("defaultTextFormat", fmt);
-			g_field.SetMember("embedFonts", Scaleform::GFx::Value(true));
-			g_field.SetMember("selectable", Scaleform::GFx::Value(false));
-			g_field.SetMember("mouseEnabled", Scaleform::GFx::Value(false));
-			g_field.SetMember("multiline", Scaleform::GFx::Value(true));
-			g_field.SetMember("width", Scaleform::GFx::Value(700.0));
-			g_field.SetMember("height", Scaleform::GFx::Value(140.0));
-			// Centre at the top. The HUD movie is laid out for 1920 wide; read its real width when we can.
-			double width = 1920.0;
-			Scaleform::GFx::Value st, w;
-			if (stage.GetMember("stage", &st) && st.IsObject() && st.GetMember("stageWidth", &w) && w.IsNumber()) width = w.GetNumber();
-			g_field.SetMember("x", Scaleform::GFx::Value((width - 700.0) / 2.0));
-			g_field.SetMember("y", Scaleform::GFx::Value(48.0));
-			// Fallout's HUD text has a soft dark shadow behind it.
-			Scaleform::GFx::Value shadow, filters;
-			root->CreateObject(&shadow, "flash.filters.DropShadowFilter");
-			root->CreateArray(&filters);
-			if (shadow.IsObject() && filters.IsArray()) {
-				shadow.SetMember("distance", Scaleform::GFx::Value(2.0));
-				shadow.SetMember("blurX", Scaleform::GFx::Value(4.0));
-				shadow.SetMember("blurY", Scaleform::GFx::Value(4.0));
-				shadow.SetMember("alpha", Scaleform::GFx::Value(0.75));
-				shadow.SetMember("color", Scaleform::GFx::Value(0u));
-				filters.PushBack(shadow);
-				g_field.SetMember("filters", filters);
-			}
-			std::array<Scaleform::GFx::Value, 1> args{ g_field };
-			const bool added = stage.Invoke("addChild", args);
-			g_fieldChecked = false;
-			REX::INFO("HUD timer added (font {}, addChild {}, stage width {}, x {})", TIMER_FONTS[g_fontTry % TIMER_FONTS.size()], added, width, (width - 700.0) / 2.0);
-		}
-
-		g_fieldText = text;
-		g_field.SetMember("text", Scaleform::GFx::Value(g_fieldText.c_str()));
-		g_field.SetMember("visible", Scaleform::GFx::Value(!text.empty()));
-		g_fieldShown = !text.empty();
-
-		// First draw with this field: does the text actually have width? If not, the font is missing: try the next.
-		if (!g_fieldChecked && !text.empty()) {
-			g_fieldChecked = true;
-			const double tw = NumberOf(g_field, "textWidth");
-			REX::INFO("HUD timer text width {} (y {}, alpha {})", tw, NumberOf(g_field, "y"), NumberOf(g_field, "alpha"));
-			if (tw == 0.0 && g_fontTry + 1 < (int)TIMER_FONTS.size()) {
-				Scaleform::GFx::Value stage;
-				if (root->GetVariable(&stage, "root") && stage.IsDisplayObject()) {
-					std::array<Scaleform::GFx::Value, 1> args{ g_field };
-					stage.Invoke("removeChild", args);
-				}
-				++g_fontTry;
-				g_field = Scaleform::GFx::Value();
-				g_fieldMenu.reset();
-				REX::WARN("HUD timer text measured 0 wide; trying font {}", TIMER_FONTS[g_fontTry]);
-			}
-		}
+		// 2.6.3: the top-centre TextField this used to add into Fallout's HUDMenu is gone. Carter never saw it, and it
+		// was the last thing in the log before the 2026-12-08 19:20 crash: it was added again into the HUD rebuilt
+		// after a death reload (holding the old HUDMenu alive across the reload), then he opened the Pip-Boy and the
+		// game crashed. The countdown is only the pop-ups above now, and nothing of ours lives inside a game menu.
+		std::scoped_lock l{ g_timerLock };
+		const auto now = std::chrono::steady_clock::now();
+		std::erase_if(g_timers, [&](const auto& kv) { return kv.second.end <= now; });
 	}
 
 	std::atomic<bool> g_inGame{ false };  // a save is loaded (custom gun tweaks get re-applied)
@@ -1406,7 +1285,7 @@ namespace
 				{ std::scoped_lock l{ g_timerLock }; any = any || !g_timers.empty(); }
 				// Keep drawing until the field is really hidden (a draw skipped during a loading screen would
 				// otherwise leave the last number on screen).
-				if (any || g_fieldShown) F4SE::GetTaskInterface()->AddTask([]() { try { DrawTimers(); } catch (...) {} });
+				if (any) F4SE::GetTaskInterface()->AddTask([]() { try { DrawTimers(); } catch (...) {} });
 			} catch (...) {
 				// never let this thread die: it is what retries waiting events
 			}
