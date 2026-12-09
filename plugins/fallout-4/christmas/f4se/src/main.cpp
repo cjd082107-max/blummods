@@ -17,7 +17,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "1.0.1";
+	constexpr auto PLUGIN_VERSION = "1.0.2";
 	constexpr auto ESL = "BlumModsChristmas.esl"sv;
 
 	// ids inside BlumModsChristmas.esl (see tools/make_christmas.py)
@@ -43,6 +43,9 @@ namespace
 	Switches    g_sw;
 	std::atomic<bool> g_inGame{ false };
 	std::atomic<bool> g_dataReady{ false };
+	std::atomic<bool> g_resetPending{ false };  // set by the load messages; the reset itself runs in a main-thread task
+	int g_settled = 0;                          // main-thread ticks in a row with the game fully loaded (4 per second)
+	constexpr int SETTLE_TICKS = 20;            // 5 s after a load / death reload before anything is touched
 
 	struct Settlement
 	{
@@ -133,10 +136,25 @@ namespace
 		REX::INFO("{} settlements known", g_settlements.size());
 	}
 
-	bool GameBusy()
+	// Fully loaded: no loading screen, player in a cell with 3D and alive. A death reload passes through all of these,
+	// so nothing runs while the game is loading, dying or swapping the player's 3D.
+	bool GameReady()
 	{
+		if (!g_inGame || !g_dataReady) return false;
 		auto ui = RE::UI::GetSingleton();
-		return !ui || ui->GetMenuOpen(RE::BSFixedString("LoadingMenu"));
+		if (!ui || ui->GetMenuOpen(RE::BSFixedString("LoadingMenu")) || ui->GetMenuOpen(RE::BSFixedString("FaderMenu")))
+			return false;
+		auto player = RE::PlayerCharacter::GetSingleton();
+		return player && player->parentCell && player->Get3D() && player->lifeState == 0;  // 0 = alive
+	}
+
+	// main thread only (tasks): resets what the previous game left, after a load
+	void ResetAfterLoad()
+	{
+		g_weatherForced = false;
+		g_dmndEnabledByUs = false;
+		g_hidden.clear();
+		for (auto& s : g_settlements) s.state = -1;
 	}
 
 	template <class T>
@@ -290,7 +308,18 @@ namespace
 
 	void Tick()
 	{
-		if (!g_inGame || !g_dataReady || GameBusy()) return;
+		if (!GameReady()) {
+			g_settled = 0;
+			return;
+		}
+		if (g_resetPending.exchange(false)) {
+			ResetAfterLoad();
+			g_settled = 0;
+		}
+		if (g_settled < SETTLE_TICKS) {
+			if (++g_settled == SETTLE_TICKS) REX::INFO("Game settled, Christmas on");
+			return;
+		}
 		const auto s = Sw();
 		try { Snow(s); } catch (...) { REX::WARN("snow failed"); }
 		try { Santa(s); } catch (...) { REX::WARN("santa failed"); }
@@ -298,7 +327,7 @@ namespace
 
 	void SlowTick()
 	{
-		if (!g_inGame || !g_dataReady || GameBusy()) return;
+		if (g_settled < SETTLE_TICKS || g_resetPending || !GameReady()) return;
 		try { Lights(Sw()); } catch (...) { REX::WARN("lights failed"); }
 	}
 
@@ -338,11 +367,9 @@ namespace
 				break;
 			}
 		case F4SE::MessagingInterface::kPreLoadGame:
+			// only flags here: this runs on the loading thread, the game objects are not ours to touch
 			g_inGame = false;
-			g_weatherForced = false;
-			g_dmndEnabledByUs = false;
-			g_hidden.clear();
-			for (auto& s : g_settlements) s.state = -1;
+			g_resetPending = true;
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
@@ -354,8 +381,26 @@ namespace
 	}
 }
 
+namespace
+{
+	// keep the last 3 logs: BlumMods.Christmas.log -> .1.log -> .2.log -> .3.log (before the new log is opened)
+	void KeepOldLogs()
+	{
+		const auto log = DocsFile(L"BlumMods.Christmas.log");
+		if (log.empty()) return;
+		const auto stem = log.substr(0, log.size() - 4);
+		std::error_code ec;
+		for (int i = 3; i >= 1; --i) {
+			const auto from = i == 1 ? log : stem + L"." + std::to_wstring(i - 1) + L".log";
+			const auto to = stem + L"." + std::to_wstring(i) + L".log";
+			if (std::filesystem::exists(from, ec)) std::filesystem::rename(from, to, ec);
+		}
+	}
+}
+
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	KeepOldLogs();
 	F4SE::Init(a_f4se);
 	if (auto messaging = F4SE::GetMessagingInterface()) messaging->RegisterListener(OnF4SE);
 	REX::INFO("BlumMods Christmas {} loaded", PLUGIN_VERSION);

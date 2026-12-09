@@ -38,6 +38,8 @@ $pl = Join-Path $env:LOCALAPPDATA 'Fallout4\Plugins.txt'
 $plBackup = "$pl.before-christmas-2026"
 if (-not (Test-Path $plBackup)) { Copy-Item $pl $plBackup }
 $lines = @(Get-Content $pl)
+# with -File the list arrives as one "a.esp,b.esp" string: split it
+$Plugins = @($Plugins | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($p in $Plugins) {
     if (-not ($lines | Where-Object { $_.TrimStart('*') -ieq $p })) { $lines += "*$p" }
 }

@@ -215,8 +215,8 @@ def main():
     report = []
     next_id = [0x800]
 
-    # masters: Fallout4.esm, plus the Santa outfit's own plugin when we copy from it; our own forms use the next index
-    masters = ['Fallout4.esm'] + ([os.path.basename(santa)] if santa else [])
+    # only master is Fallout4.esm (the Santa copy keeps nothing of the outfit's plugin but model paths)
+    masters = ['Fallout4.esm']
     own = len(masters) << 24
 
     def new_id():
@@ -415,10 +415,61 @@ def read_from_ba2(path, want):
     raise FileNotFoundError(want)
 
 
+SANTA_ARMO = 'Eli_FFHWastelandSanta'   # "Wasteland Santa Outfit" in Elianora's Fallout For Hope 2022
+SANTA_SLOT = 1 << 28                   # biped slot 58, unused by vanilla gear
+
+
 def santa_copy(path, new_id, add, masters):
-    """Copies the Santa outfit's ARMO + ARMA records with a spare slot and no protection (filled in after the
-    download is checked)."""
-    raise NotImplementedError('santa: run after the outfit download has been inspected')
+    """Copies the Santa outfit's ARMO + ARMA as a look-only piece: slot 58 only, no armor rating, no weight or value,
+    no keywords, not shown in the inventory. Only the model paths and the vanilla race are kept, so our plugin does
+    not need the outfit's plugin as a master (its .esp must still be active so its BA2 with the meshes loads)."""
+    src = ESM(path)
+    armo = src.byid[src.edid[SANTA_ARMO]]
+    addon_ids = [struct.unpack('<I', d)[0] for n, d in subs(armo.data) if n == 'MODL' and len(d) == 4]
+    assert len(addon_ids) == 1, addon_ids
+    arma = src.byid[addon_ids[0]]
+
+    def vanilla(fid):
+        assert fid >> 24 == 0, f'{fid:08X} is not from Fallout4.esm'
+        return fid
+
+    armo_id, arma_id = new_id(), new_id()
+    # ARMA: models, race, weight data; slot changed, extra races (MODL) checked to be vanilla
+    parts = []
+    for n, d in subs(arma.data):
+        if n == 'EDID':
+            d = zstr('BlumXmasSantaAA')
+        elif n == 'BOD2':
+            d = struct.pack('<I', SANTA_SLOT) + d[4:]
+        elif n in ('RNAM', 'MODL'):
+            d = struct.pack('<I', vanilla(struct.unpack('<I', d)[0]))
+        elif n.endswith('S') and n.startswith('MO'):
+            continue                                  # material swaps point at the outfit's own plugin
+        parts.append(sr(n, d))
+    add('ARMA', record('ARMA', arma_id, parts))
+    # ARMO
+    parts = []
+    for n, d in subs(armo.data):
+        if n in ('PTRN', 'KSIZ', 'KWDA', 'DESC', 'APPR', 'MO2S', 'OBTE', 'DAMA', 'EITM', 'ETYP', 'BIDS', 'BAMT',
+                 'YNAM', 'ZNAM', 'TNAM', 'INRD', 'BMCT'):
+            continue
+        if n == 'EDID':
+            d = zstr('BlumXmasSanta')
+        elif n == 'FULL':
+            d = zstr('Santa look (BlumMods)')
+        elif n == 'BOD2':
+            d = struct.pack('<I', SANTA_SLOT) + d[4:]
+        elif n == 'RNAM':
+            d = struct.pack('<I', vanilla(struct.unpack('<I', d)[0]))
+        elif n == 'MODL' and len(d) == 4:
+            d = struct.pack('<I', arma_id)
+        elif n == 'DATA':
+            d = struct.pack('<If', 0, 0.0) + d[8:]   # value 0, weight 0, health kept
+        elif n == 'FNAM':
+            d = b'\0\0' + d[2:]                       # armor rating 0
+        parts.append(sr(n, d))
+    add('ARMO', record('ARMO', armo_id, parts, flags=0x4))   # 0x4: non-playable, hidden from the inventory
+    return [f'Santa: {SANTA_ARMO} copied as ARMO {armo_id:08X} + ARMA {arma_id:08X} on slot 58']
 
 
 if __name__ == '__main__':
