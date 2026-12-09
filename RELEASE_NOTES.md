@@ -1,3 +1,4 @@
+Fallout 4: guns from gifts are equipped normally now, so you can unequip or drop them (they were force-equipped).
 Fallout 4: removed the invisible top-of-screen timer that the plugin put inside Fallout's HUD (a likely cause of the crash when opening the Pip-Boy after a death). Countdowns and switch states still show in Fallout's top-left pop-up.
 Fallout 4: after any load (including a death reload) the plugin waits until the load is fully over plus 2 seconds before doing anything.
 Fallout 4: fixes a crash after dying. The plugin ran its work during the reload, on the wrong thread. Now it only acts on the game's main thread, and never while you are dying, dead or loading.

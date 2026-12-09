@@ -17,7 +17,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.6.3";
+	constexpr auto PLUGIN_VERSION = "2.6.4";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -579,7 +579,9 @@ namespace
 			}
 			if (found) {
 				if (auto equip = RE::ActorEquipManager::GetSingleton()) {
-					equipped = equip->EquipObject(player, RE::BGSObjectInstance(weapon, stackInstance), stackID, 1, nullptr, false, true, true, true, false);
+					// 2.6.4 (Carter): not forced. forceEquip = true is Papyrus' "prevent removal", which kept the gift gun
+					// stuck in his hands; now it is a normal equip that he can unequip or drop.
+					equipped = equip->EquipObject(player, RE::BGSObjectInstance(weapon, stackInstance), stackID, 1, nullptr, false, false, true, true, false);
 				}
 			}
 			Say(std::format("Gun {:08X} \"{}\" with {} part(s), ammo {:08X}, {}", weaponId, name, added, ammo ? ammo->GetFormID() : 0, equipped ? "equipped" : "NOT equipped"));
