@@ -415,7 +415,7 @@ def read_from_ba2(path, want):
     raise FileNotFoundError(want)
 
 
-SANTA_ARMO = 'Eli_FFHWastelandSanta'   # "Wasteland Santa Outfit" in Elianora's Fallout For Hope 2022
+SANTA_ARMO = 'Eli_FFHJammies'          # "Santa Jammies" in Elianora's Fallout For Hope 2022 (the Wasteland Santa toy pack looked odd)
 SANTA_SLOT = 1 << 28                   # biped slot 58, unused by vanilla gear
 
 
