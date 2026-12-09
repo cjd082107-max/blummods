@@ -17,7 +17,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "1.0.2";
+	constexpr auto PLUGIN_VERSION = "1.0.3";
 	constexpr auto ESL = "BlumModsChristmas.esl"sv;
 
 	// ids inside BlumModsChristmas.esl (see tools/make_christmas.py)
@@ -43,6 +43,7 @@ namespace
 	Switches    g_sw;
 	std::atomic<bool> g_inGame{ false };
 	std::atomic<bool> g_dataReady{ false };
+	std::thread::id   g_mainThread;  // set in plugin load (the game's main thread)
 	std::atomic<bool> g_resetPending{ false };  // set by the load messages; the reset itself runs in a main-thread task
 	int g_settled = 0;                          // main-thread ticks in a row with the game fully loaded (4 per second)
 	constexpr int SETTLE_TICKS = 20;            // 5 s after a load / death reload before anything is touched
@@ -141,6 +142,8 @@ namespace
 	bool GameReady()
 	{
 		if (!g_inGame || !g_dataReady) return false;
+		// during a death reload F4SE tasks can be drained by the loading thread: never act there
+		if (std::this_thread::get_id() != g_mainThread) return false;
 		auto ui = RE::UI::GetSingleton();
 		if (!ui || ui->GetMenuOpen(RE::BSFixedString("LoadingMenu")) || ui->GetMenuOpen(RE::BSFixedString("FaderMenu")))
 			return false;
@@ -308,6 +311,7 @@ namespace
 
 	void Tick()
 	{
+		if (std::this_thread::get_id() != g_mainThread) return;  // not even the counters off the main thread
 		if (!GameReady()) {
 			g_settled = 0;
 			return;
@@ -327,7 +331,7 @@ namespace
 
 	void SlowTick()
 	{
-		if (g_settled < SETTLE_TICKS || g_resetPending || !GameReady()) return;
+		if (!GameReady() || g_resetPending || g_settled < SETTLE_TICKS) return;
 		try { Lights(Sw()); } catch (...) { REX::WARN("lights failed"); }
 	}
 
@@ -400,6 +404,7 @@ namespace
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	g_mainThread = std::this_thread::get_id();
 	KeepOldLogs();
 	F4SE::Init(a_f4se);
 	if (auto messaging = F4SE::GetMessagingInterface()) messaging->RegisterListener(OnF4SE);
