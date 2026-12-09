@@ -134,7 +134,7 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
 
   // every Fallout 4 action fills to safe lines
   r = rig(); c = new ConsoleRunner(r.io);
-  for (const a of fo4.actions) { if (!a.timed && !a.custom && !a.timeoff && !a.toggle) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
+  for (const a of fo4.actions) { if (!a.timed && !a.custom && !a.timeoff && !a.toggle && !a.ungun) assert.ok(fill([...(a.commands || []), ...((a.choices || [])[0] || [])], paramValues(a, {}), (a.pick || [''])[0]).length, a.id); }
 
   // random gun: one gun plus one part for each of ITS slots (only parts made for it), sent to the mod
   r = rig(); const guns = []; r.io.gun = (g) => guns.push(g); c = new ConsoleRunner(r.io);
@@ -161,6 +161,20 @@ const act = (id) => fo4.actions.find((a) => a.id === id);
   assert.ok(mg.custom.some((cg) => cg.name === 'Nuke Buckshot Pistol' && cg.tweak.projectile === '000E6B2F' && cg.tweak.projectiles >= 1 && cg.tweak.projectiles <= 2));
   guns.length = 0; c.run(mg, {}); await settle();
   assert.strictEqual(guns.length, 1); assert.strictEqual(guns[0].name, mg.custom[mg.custom.length - 1].name); assert.ok(guns[0].tweak);
+  // no duplicate modded guns (Carter 2026-12-08): only guns he doesn't own; Remove modded weapon frees one
+  r = rig(); const given = [], removed = [], notes = []; r.io.gun = (g) => given.push(g.name); r.io.removeGun = (n) => removed.push(n); r.io.notify = (t) => notes.push(t);
+  r.io.random = Math.random; c = new ConsoleRunner(r.io);
+  const N = mg.custom.length;
+  c.setOwnedGuns([mg.custom[0].name]); // the mod says he already has the first one
+  for (let i = 0; i < N - 1; i++) c.run(mg, {});
+  assert.strictEqual(new Set(given).size, N - 1, 'every gift a different gun'); assert.ok(!given.includes(mg.custom[0].name), 'never one he has');
+  assert.match(c.run(mg, {}), /already has all/); assert.strictEqual(given.length, N - 1, 'nothing given when he owns them all'); assert.strictEqual(notes.length, 1, 'pop-up says so');
+  const ug = act('remove_modded_gun');
+  assert.ok(ug && ug.ungun && ug.label === 'Remove modded weapon');
+  for (let i = 0; i < 5; i++) c.run(ug, {});
+  assert.strictEqual(new Set(removed).size, 5, '5 removes take 5 different guns'); assert.strictEqual(c.ownedGuns.size, N - 5);
+  c.run(mg, {}); assert.ok(removed.includes(given[given.length - 1]), 'a removed gun can be given again');
+  c.setOwnedGuns([]); assert.match(c.run(ug, {}), /no modded guns/);
   // without the mod (console mode) the old lines still run
   r = rig(); c = new ConsoleRunner(r.io); c.run(rg, {}); await settle();
   assert.ok(r.runs.flat().some((l) => l.startsWith('player.additem 000673')));

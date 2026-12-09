@@ -31,6 +31,11 @@
 //   "custom": [{ "name": "Nuke Buckshot Pistol", "weapon": "00004822", "mods": [...], "ammo": 40,
 //                "tweak": { "projectile": "000E6B2F", "projectiles": 12, "speed": 0, "damage": 0 } }]
 //       one of these custom modded guns, named; the mod applies the tweak and re-applies it after loads.
+//       No duplicates (Carter 2026-12-08): only guns he doesn't own are picked. The mod reports what he owns
+//       (setOwnedGuns); a gun given here counts as owned at once. When he owns them all, nothing is given and
+//       the game shows a pop-up.
+//   "ungun": true
+//       "Remove modded weapon": takes one random modded gun he owns (io.removeGun(name)), so it can be given again.
 
 const SAFE_LINE = /^[\w .:{}+-]{1,160}$/;
 
@@ -56,7 +61,11 @@ class ConsoleRunner {
     this.busy = false;
     this.timed = new Map(); // key -> { until, timer, off }
     this.switches = new Map(); // toggle key -> label, for the switches that are ON
+    this.ownedGuns = new Set(); // custom gun names he has (reported by the mod)
   }
+
+  // The mod's report of which custom guns he has (after connect, loads, gives and removes).
+  setOwnedGuns(list) { this.ownedGuns = new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string').slice(0, 200)); }
 
   // Runs one game action. Returns a short description for the feed.
   run(act, params) {
@@ -67,6 +76,7 @@ class ConsoleRunner {
     if (act.timeoff) return this.runTimeOff(act.timeoff, v);
     if (act.gun && act.gun.guns && act.gun.guns.length && this.io.gun) return this.runGun(act.gun);
     if (act.custom && act.custom.length && this.io.gun) return this.runCustom(act.custom);
+    if (act.ungun) return this.runUngun();
     const group = act.choices && act.choices.length ? act.choices[Math.floor(this.io.random() * act.choices.length) % act.choices.length] : [];
     const lines = fill([...(act.commands || []), ...group], v, pick);
     if (!lines.length) return 'nothing to run';
@@ -85,9 +95,24 @@ class ConsoleRunner {
 
   // One of the custom modded guns (named, with the mod's tweaks on top of its parts).
   runCustom(list) {
-    const c = list[Math.floor(this.io.random() * list.length) % list.length];
+    const pool = list.filter((x) => !this.ownedGuns.has(x.name));
+    if (!pool.length) {
+      try { if (this.io.notify) this.io.notify('Every modded gun is already his: Remove modded weapon frees one'); } catch { /* optional */ }
+      return `nothing: he already has all ${list.length} modded guns`;
+    }
+    const c = pool[Math.floor(this.io.random() * pool.length) % pool.length];
+    this.ownedGuns.add(c.name);
     try { this.io.gun({ weapon: c.weapon, mods: c.mods, ammo: c.ammo, name: c.name, tweak: c.tweak }); } catch (e) { this.io.log(`Modded gun failed: ${e.message}`, 'warn'); }
     return c.name;
+  }
+
+  runUngun() {
+    const owned = [...this.ownedGuns];
+    if (!owned.length || !this.io.removeGun) return "nothing: he has no modded guns";
+    const name = owned[Math.floor(this.io.random() * owned.length) % owned.length];
+    this.ownedGuns.delete(name);
+    try { this.io.removeGun(name); } catch (e) { this.io.log(`Remove gun failed: ${e.message}`, 'warn'); }
+    return name;
   }
 
   runTimed(act, v, pick) {

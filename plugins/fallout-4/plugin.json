@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.6.4",
+  "version": "2.7.0",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -1745,7 +1745,7 @@
       "label": "Give random modded gun",
       "category": "Helps",
       "icon": "💣",
-      "desc": "Puts one of 27 custom modded guns straight into his hands: Nuke Buckshot Pistol, Minigun Pistol, Death Ray Minigun, Armageddon Minigun (fires nukes), Railgun Sniper, Frenzy Pistol, Liberty Bomb Launcher and more.",
+      "desc": "Puts one of 27 custom modded guns straight into his hands: Nuke Buckshot Pistol, Minigun Pistol, Death Ray Minigun, Armageddon Minigun (fires nukes), Railgun Sniper, Frenzy Pistol, Liberty Bomb Launcher and more. Never a gun he already has: once he owns them all, nothing is given until Remove modded weapon frees one.",
       "params": [],
       "popup": {
         "text": "MODDED GUN",
@@ -2201,6 +2201,20 @@
           "ammo": 200
         }
       ]
+    },
+    {
+      "id": "remove_modded_gun",
+      "label": "Remove modded weapon",
+      "category": "Hurts",
+      "icon": "🗑️",
+      "desc": "Takes one random modded gun he owns out of his inventory, so Give random modded gun can give it again. 5 gifts take 5 guns (as many as he has).",
+      "params": [],
+      "ungun": true,
+      "popup": {
+        "text": "-1 MODDED GUN",
+        "tone": "bad"
+      },
+      "commands": []
     },
     {
       "id": "add_caps",

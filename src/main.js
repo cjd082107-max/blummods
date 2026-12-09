@@ -216,6 +216,7 @@ function startServer() {
         if (msg.type === 'hello') { lastModHello = Date.now(); mods.set(ws, { game: String(msg.game || 'Mod').slice(0, 60) }); modsStatus(); log(`${msg.game} connected${msg.plugin ? ` (plugin v${msg.plugin})` : ''}`, 'good'); resyncMod(ws); }
         else if (msg.type === 'log') log(`[${mods.get(ws)?.game}] ${String(msg.text || '').slice(0, 300)}`);
         else if (msg.type === 'jail') jailBox(ws, msg);
+        else if (msg.type === 'ownedguns' && consoleRunner) consoleRunner.setOwnedGuns(msg.owned);
       } catch { /* ignore */ }
     });
     ws.on('close', () => { mods.delete(ws); modsStatus(); });
@@ -347,6 +348,15 @@ function cleanCustom(list) {
 // A game mod (re)connected (game restart, reload, app restart): it gets the whole state again, so a switch, freeze or
 // jail that changed while it was away can't stay stuck (Carter 2026-12-07: buffs stayed on after a game restart).
 function resyncMod(ws) {
+  // The custom gun names, so the mod can say which ones he already has (no duplicate modded guns).
+  const cg = data.games.find((x) => x.id === data.activeGameId);
+  const centry = cg && modloader.pluginFor(cg, pluginManifest);
+  if (centry?.type === 'f4se') {
+    const runner = consoleRunnerFor(cg, centry);
+    const names = [...new Set(centry.actions.flatMap((a) => (a.custom || []).map((c) => c.name)))];
+    try { ws.send(JSON.stringify({ type: 'ownedguns', names })); } catch { /* closed */ }
+    return runner.resync();
+  }
   if (consoleRunner && consoleRunner.io.switches) return consoleRunner.resync();
   try { ws.send(JSON.stringify({ type: 'buffs', on: [], labels: [], freeze: 0, jail: 0 })); } catch { /* closed */ }
 }
@@ -363,6 +373,8 @@ function consoleRunnerFor(game, entry) {
       timer: (key, label, seconds) => { if (mods.size) broadcast(modWss, { type: 'timer', key, label, seconds }); },
       event: (name, on) => toMod({ type: name, on: on ? 1 : 0 }),
       switches: (st) => toMod({ type: 'buffs', on: st.on, labels: st.labels, freeze: st.freeze ? 1 : 0, jail: st.jail ? 1 : 0 }),
+      removeGun: (name) => toMod({ type: 'removegun', name }),
+      notify: (text) => toMod({ type: 'notify', text }),
       gun: (g) => toMod({ type: 'gun', weapon: g.weapon, mods: g.mods, ammo: g.ammo, name: g.name || '', tweak: g.tweak || null }),
       now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h),
       random: Math.random, log,
@@ -636,7 +648,7 @@ function cleanManifest(m) {
         timed: a.timed && typeof a.timed === 'object' ? { param: /^\w{1,40}$/.test(a.timed.param || '') ? a.timed.param : 'seconds', label: str(a.timed.label, 40), key: str(a.timed.key, 40).replace(/[^\w]/g, '') || a.id, on: lines(a.timed.on), off: lines(a.timed.off), event: /^[a-z_]{1,20}$/i.test(a.timed.event || '') ? a.timed.event : '', group: str(a.timed.group, 20).replace(/[^\w]/g, ''), priority: num(a.timed.priority, 0, 0, 100), shared: a.timed.shared === true } : null,
         toggle: a.toggle && typeof a.toggle === 'object' && /^\w{1,40}$/.test(a.toggle.key || '') ? { key: a.toggle.key, label: str(a.toggle.label, 40), on: lines(a.toggle.on), off: lines(a.toggle.off) } : null,
         timeoff: a.timeoff && typeof a.timeoff === 'object' && /^\w{1,40}$/.test(a.timeoff.key || '') ? { key: a.timeoff.key, param: /^\w{1,40}$/.test(a.timeoff.param || '') ? a.timeoff.param : 'seconds' } : null,
-        gun: cleanGun(a.gun), custom: cleanCustom(a.custom),
+        gun: cleanGun(a.gun), custom: cleanCustom(a.custom), ungun: a.ungun === true,
       } : {}),
       params: (Array.isArray(a.params) ? a.params : []).slice(0, 12).filter((p) => p && /^\w{1,40}$/.test(p.id || '')).map((p) => ({ id: p.id, name: str(p.name, 40), label: str(p.label, 40), default: num(p.default, 0, -1e15, 1e15), min: num(p.min, 0, -1e15, 1e15), max: num(p.max, 1e15, -1e15, 1e15), step: num(p.step, 1, 0.0001, 1e12) })),
     })),

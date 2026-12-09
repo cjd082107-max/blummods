@@ -12,12 +12,13 @@
 //   {"type":"timer","key":"god","label":"INVINCIBILITY","seconds":30}   (seconds 0 = remove)
 //   {"type":"buffs","on":["speed","god"],"freeze":0,"jail":0}  (the switches that are on; sent on every change and connect)
 //   {"type":"freeze","on":1}   {"type":"jail","on":1}
+//   {"type":"ownedguns","names":[...]}  -> answered {"type":"ownedguns","owned":[...]}   {"type":"removegun","name":"..."}
 //   {"type":"gun","weapon":"0001F669","mods":["000F1E37", ...],"ammo":60,"name":"","tweak":{...}}  (random / custom gun, equipped)
 // Messages to the app: {"type":"hello",...} and {"type":"log","text":"..."}.
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.6.4";
+	constexpr auto PLUGIN_VERSION = "2.7.0";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -519,6 +520,8 @@ namespace
 		}
 	}
 
+	void ReportGuns();  // below
+
 	void GiveGun(std::uint32_t weaponId, std::vector<std::uint32_t> modIds, int ammoCount, std::string name, Tweak tweak)
 	{
 		WhenReady("Gun", [=]() {
@@ -585,7 +588,118 @@ namespace
 				}
 			}
 			Say(std::format("Gun {:08X} \"{}\" with {} part(s), ammo {:08X}, {}", weaponId, name, added, ammo ? ammo->GetFormID() : 0, equipped ? "equipped" : "NOT equipped"));
+			if (!name.empty()) ReportGuns();
 		});
+	}
+
+	// ---------- which modded guns he owns (2.7.0, Carter: no duplicate modded guns) ----------
+	// The app knows the names of the custom guns (Nuke Buckshot Pistol...). It sends them once ("ownedguns"), and this
+	// mod answers with the ones in his inventory: on connect, after every load, and after each gun is given or taken.
+	// The inventory is the truth, so a reload, a drop or a sale is always reflected. "Remove modded weapon" takes one
+	// named gun out of his inventory (unequipped first, removed through the game's own RemoveItem).
+	std::mutex            g_gunNamesLock;
+	std::set<std::string> g_gunNames;  // custom gun names the app asked about
+
+	// Game thread. Every custom gun name in his inventory: name -> (weapon, stack id) of one copy.
+	std::map<std::string, std::pair<RE::TESObjectWEAP*, std::uint32_t>> OwnedGuns()
+	{
+		std::map<std::string, std::pair<RE::TESObjectWEAP*, std::uint32_t>> out;
+		std::set<std::string> names;
+		{ std::scoped_lock l{ g_gunNamesLock }; names = g_gunNames; }
+		auto player = RE::PlayerCharacter::GetSingleton();
+		if (names.empty() || !player || !player->inventoryList) return out;
+		RE::BSAutoReadLock l{ player->inventoryList->rwLock };
+		for (auto& item : player->inventoryList->data) {
+			auto weapon = item.object ? item.object->As<RE::TESObjectWEAP>() : nullptr;
+			if (!weapon) continue;
+			std::uint32_t id = 0;
+			for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get(), ++id) {
+				auto text = stack->extra ? stack->extra->GetByType<RE::ExtraTextDisplayData>() : nullptr;
+				const char* name = text ? text->displayName.c_str() : nullptr;
+				if (name && *name && names.contains(name) && !out.contains(name)) out[name] = { weapon, id };
+			}
+		}
+		return out;
+	}
+
+	void ReportGuns()  // game thread
+	{
+		std::string list;
+		for (const auto& [name, where] : OwnedGuns()) list += (list.empty() ? "\"" : ",\"") + Esc(name) + "\"";
+		Queue("{\"type\":\"ownedguns\",\"owned\":[" + list + "]}");
+	}
+
+	void ReportGunsSoon()
+	{
+		WhenReady("Owned guns", []() { ReportGuns(); }, 2400);
+	}
+
+	void RemoveGun(std::string name)
+	{
+		WhenReady("Remove gun", [name = std::move(name)]() {
+			auto player = RE::PlayerCharacter::GetSingleton();
+			const auto owned = OwnedGuns();
+			auto it = owned.find(name);
+			if (!player || it == owned.end()) {
+				Say("Remove gun: he no longer has \"" + name + "\"");
+				ReportGuns();
+				return;
+			}
+			auto [weapon, stackID] = it->second;
+			// Not in his hands any more first (a removed weapon must never stay equipped).
+			bool equipped = false;
+			RE::TBO_InstanceData* instance = nullptr;
+			if (player->inventoryList) {
+				RE::BSAutoReadLock l{ player->inventoryList->rwLock };
+				for (auto& item : player->inventoryList->data) {
+					if (item.object != weapon) continue;
+					std::uint32_t id = 0;
+					for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get(), ++id) {
+						if (id != stackID) continue;
+						equipped = stack->IsEquipped();
+						instance = item.GetInstanceData(id);
+					}
+				}
+			}
+			if (equipped) {
+				if (auto equip = RE::ActorEquipManager::GetSingleton()) {
+					const RE::BGSObjectInstance obj(weapon, instance);
+					equip->UnequipObject(player, &obj, 1, nullptr, stackID, false, false, true, true, nullptr);
+				}
+			}
+			// Unequipping can merge or reorder stacks: find the named copy again before removing it.
+			const auto again = OwnedGuns();
+			auto it2 = again.find(name);
+			if (it2 == again.end()) { Say("Remove gun: lost track of \"" + name + "\""); ReportGuns(); return; }
+			RE::TESObjectREFR::RemoveItemData data(it2->second.first, 1);
+			data.stackData.push_back(it2->second.second);
+			data.reason = RE::ITEM_REMOVE_REASON::kNone;
+			player->RemoveItem(data);
+			Say("Remove gun: took \"" + name + "\"");
+			ReportGuns();
+		});
+	}
+
+	// Guns given before 2.6.4 were equipped with "prevent removal", which the save keeps as the stack flag
+	// kEquipStateLocked. After each load that lock is taken off his weapons, so old gift guns can be unequipped too.
+	void UnlockWeapons()  // game thread
+	{
+		auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->inventoryList) return;
+		int n = 0;
+		{
+			RE::BSAutoWriteLock l{ player->inventoryList->rwLock };
+			for (auto& item : player->inventoryList->data) {
+				if (!item.object || !item.object->As<RE::TESObjectWEAP>()) continue;
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (stack->flags.all(RE::BGSInventoryItem::Stack::Flag::kEquipStateLocked)) {
+						stack->flags.reset(RE::BGSInventoryItem::Stack::Flag::kEquipStateLocked);
+						++n;
+					}
+				}
+			}
+		}
+		if (n) Say(std::format("Guns: {} weapon(s) were locked in his hands; unlocked", n));
 	}
 
 	// ---------- jail ----------
@@ -1321,6 +1435,23 @@ namespace
 			if (auto weapon = HexId(GetString(json, "weapon"))) GiveGun(weapon, std::move(mods), GetInt(json, "ammo", 60, 0, 1000), name, t);
 		} else if (type == "jail") {
 			if (GetNumber(json, "on", 0) > 0) JailStart(); else JailEnd();
+		} else if (type == "ownedguns") {
+			// The custom gun names to look for; answered with the ones he has.
+			auto names = GetStringArray(json, "names");
+			if (names.size() > 200) names.resize(200);
+			{
+				std::scoped_lock l{ g_gunNamesLock };
+				g_gunNames.clear();
+				for (auto& n : names) if (!n.empty() && n.size() <= 40) g_gunNames.insert(n);
+			}
+			ReportGunsSoon();
+		} else if (type == "notify") {
+			auto text = GetString(json, "text");
+			if (text.size() > 80) text.resize(80);
+			if (!text.empty()) Notify(std::move(text));
+		} else if (type == "removegun") {
+			auto name = GetString(json, "name");
+			if (!name.empty() && name.size() <= 40) RemoveGun(std::move(name));
 		} else if (type == "freeze") {
 			g_frozen = GetNumber(json, "on", 0) > 0;
 			BuffsSoon(false);
@@ -1374,6 +1505,8 @@ namespace
 				ApplyComfort();
 				Console({ "player.modav carryweight 1", "player.modav carryweight -1" });  // carry weight recalculated
 				SetBuffs(true);
+				UnlockWeapons();
+				ReportGuns();
 			}, 2400);
 			// (custom gun tweaks come back with the 3-second ReapplyTweaks task, never from this handler)
 		}
