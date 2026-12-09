@@ -1,3 +1,4 @@
+Fallout 4: Super strength is now crazy: a bare-fist punch kills anything and sends it flying.
 Fallout 4: Give random modded gun never gives a gun you already have; new gift event Remove modded weapon takes one away so it can come back. Guns stuck in your hands from before are unlocked after loading.
 Fallout 4: guns from gifts are equipped normally now, so you can unequip or drop them (they were force-equipped).
 Fallout 4: removed the invisible top-of-screen timer that the plugin put inside Fallout's HUD (a likely cause of the crash when opening the Pip-Boy after a death). Countdowns and switch states still show in Fallout's top-left pop-up.

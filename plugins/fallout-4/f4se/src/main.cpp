@@ -18,7 +18,7 @@
 
 namespace
 {
-	constexpr auto PLUGIN_VERSION = "2.7.0";
+	constexpr auto PLUGIN_VERSION = "2.7.1";
 
 	// ---------- tiny JSON helpers (the app's messages are small and flat) ----------
 	std::string Unescape(const std::string& s)
@@ -1114,6 +1114,7 @@ namespace
 
 	std::map<std::string, int> g_fixes;  // corrections per value since the last load (a runaway guard)
 
+	constexpr float UNARMED_BOOST = 100000.0f;
 	constexpr float AP_BOOST = 10000.0f, CARRY_BOOST = 100000.0f, STRENGTH_BOOST = 50.0f, FAST = 250.0f;
 
 	// How many "boosts" are on the player for this value (modifiers only, so perks / level / SPECIAL don't count):
@@ -1157,6 +1158,9 @@ namespace
 		boost(avs->actionPoints, "actionpoints", AP_BOOST, g_wantStamina);
 		boost(avs->carryWeight, "carryweight", CARRY_BOOST, g_wantStrength);
 		boost(avs->strength, "strength", STRENGTH_BOOST, g_wantStrength);
+		// 2.7.1 (Carter: "crazy" super strength): a bare-fist punch kills anything (+100000 unarmed damage), and the
+		// knock-back below sends the body flying. Same exact-value boost, so it can't stack or stay behind.
+		boost(avs->unarmedDamage, "unarmeddamage", UNARMED_BOOST, g_wantStrength);
 
 		// Run speed is an exact value: frozen 0, fast 250, else 100. Only put back to 100 if it is one of ours.
 		if (avs->speedMult) {
@@ -1172,13 +1176,15 @@ namespace
 		}
 
 		// Knock-back: game settings live only until the game closes, so they are set again whenever needed.
-		const float biped = GameSetting("fGameplayImpulseMultBiped"), scale = GameSetting("fGameplayImpulseScale");
-		if (g_wantStrength) {
-			if (biped >= 0 && biped != 40.0f) lines.push_back("setgs fGameplayImpulseMultBiped 40");
-			if (scale >= 0 && scale != 40.0f) lines.push_back("setgs fGameplayImpulseScale 40");
-		} else {
-			if (biped == 40.0f) lines.push_back("setgs fGameplayImpulseMultBiped 0.6");
-			if (scale == 40.0f) lines.push_back("setgs fGameplayImpulseScale 5");
+		// 2.7.1: much stronger for bodies (Biped 0.6 -> 150, was 40) and a higher knock-back cap. Bounded values, never
+		// "infinite": huge physics impulses are a known way to crash Havok. Back to vanilla when the switch goes off.
+		struct Knock { const char* name; float on; float off; };
+		static constexpr std::array<Knock, 3> KNOCK{ { { "fGameplayImpulseMultBiped", 150.0f, 0.6f }, { "fGameplayImpulseScale", 40.0f, 5.0f }, { "fKnockbackForceMax", 1000.0f, 128.0f } } };
+		for (const auto& k : KNOCK) {
+			const float cur = GameSetting(k.name);
+			if (cur < 0) continue;
+			if (g_wantStrength) { if (cur != k.on) lines.push_back(std::format("setgs {} {}", k.name, k.on)); }
+			else if (cur != k.off && (cur == k.on || cur == 40.0f)) lines.push_back(std::format("setgs {} {}", k.name, k.off));  // 40: our value before 2.7.1
 		}
 
 		// God mode: on while Invincible is on or he is jailed. Read first, so tgm is only typed to change it.

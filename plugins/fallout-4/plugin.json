@@ -5,7 +5,7 @@
   "exe": [
     "Fallout4.exe"
   ],
-  "version": "2.7.0",
+  "version": "2.7.1",
   "actions": [
     {
       "id": "spawn_random_deathclaw",
@@ -441,7 +441,7 @@
       "label": "Super strength",
       "category": "Helps",
       "icon": "💪",
-      "desc": "A switch: the gift turns super strength ON (carry almost anything, hit much harder, knock bodies further), and the same gift again turns it OFF.",
+      "desc": "A switch: the gift turns CRAZY super strength ON (a bare-fist punch kills anything and sends it flying, he can carry almost anything), and the same gift again turns it OFF.",
       "params": [],
       "popup": {
         "text": "SUPER STRENGTH",
