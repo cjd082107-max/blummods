@@ -16,6 +16,7 @@ const autoadd = require('./autoadd');
 const { ResetTimer } = require('./resettimer');
 const { steamAppId, isRunning, steamOpenedByGame } = require('./steam');
 const tte = require('./tiktok-events');
+const { trackUsage } = require('./analytics');
 
 app.setName('BlumMods');
 if (process.platform === 'win32') app.setAppUserModelId('com.blummods.app');
@@ -68,6 +69,7 @@ function cleanData(d) {
       username: str(s.username, 60).replace(/[^\w.]/g, ''), signApiKey: str(s.signApiKey, 200),
       autoReconnect: s.autoReconnect !== false, dedupeFollows: s.dedupeFollows !== false,
       port: num(s.port, 21777, 1024, 65535), keyGapMs: num(s.keyGapMs, 60, 0, 5000),
+      shareUsage: s.shareUsage === true,
       feedOn: s.feedOn !== false, feedPort: num(s.feedPort, 21213, 1024, 65535), keysOn: s.keysOn !== false,
     },
     activeGameId: ids.has(d.activeGameId) ? d.activeGameId : null, games, rules,
@@ -838,7 +840,11 @@ function wireIpc() {
     if (portChanged) { try { server.close(); } catch {} startServer(); }
     return true;
   });
-  ipcMain.handle('connect', () => { goLiveAt = Date.now(); return connectTikTok(); });
+  ipcMain.handle('connect', () => {
+    if (data.settings.shareUsage) trackUsage('live_connection_requested', app.getVersion());
+    goLiveAt = Date.now();
+    return connectTikTok();
+  });
   ipcMain.handle('refresh-gifts', async () => {
     try { return { ok: true, count: await fetchGiftsDirect() }; } catch { /* fall back to asking through the live room */ }
     try {
@@ -965,6 +971,7 @@ function wireIpc() {
 
 app.whenReady().then(() => {
   load();
+  if (data.settings.shareUsage) trackUsage('app_opened', app.getVersion());
   loadGifts();
   loadManifest();
   keys = new KeySender(app.getPath('userData'), log);

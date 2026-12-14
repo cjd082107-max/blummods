@@ -850,6 +850,7 @@ function renderSettings() {
   $('#setDedupe').checked = !!s.dedupeFollows;
   $('#setKeyGap').value = s.keyGapMs;
   $('#setPort').value = s.port;
+  $('#shareUsage').checked = s.shareUsage === true;
   $('#setFeedOn').checked = !!s.feedOn;
   $('#setFeedPort').value = s.feedPort;
   $('#modUrl').textContent = `ws://127.0.0.1:${s.port}/mods`;
@@ -861,6 +862,7 @@ bindSetting('#setSignKey', 'signApiKey', (v) => v.trim());
 bindSetting('#setAutoReconnect', 'autoReconnect', Boolean, 'checked');
 bindSetting('#setDedupe', 'dedupeFollows', Boolean, 'checked');
 bindSetting('#setKeyGap', 'keyGapMs', (v) => Math.max(0, Number(v) || 0));
+bindSetting('#shareUsage', 'shareUsage', Boolean, 'checked');
 bindSetting('#setFeedOn', 'feedOn', Boolean, 'checked');
 bindSetting('#setFeedPort', 'feedPort', (v) => Math.min(65535, Math.max(1024, Number(v) || 21213)));
 bindSetting('#setPort', 'port', (v) => Math.min(65535, Math.max(1024, Number(v) || 21777)));
