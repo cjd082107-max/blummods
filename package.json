@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "adm-zip": "^0.6.1",
+    "posthog-node": "^6.9.0",
     "tiktok-live-connector": "^2.5.0",
     "ws": "^8.23.0"
   },
